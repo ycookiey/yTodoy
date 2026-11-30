@@ -12,7 +12,7 @@
 # - periods: 時期(id・label・start・end)。日付の無いタスクの帯と、ボードの時期の名前になる
 # - groups: タスクの区分(id・title)
 # - tasks: group・title・owner(名前の配列)・status・note
-# - status: decide 決定待ち / consider 検討中 / waiting 返事待ち /
+# - status: consider 検討中 / waiting 待ち /
 #   todo 未着手 / check 要確認 / doing 作業中
 # - 日付: startとend、またはwhen(periodsのid)。日付が案なら、
 #   dates_tentative(whenだけならwhen_tentative)をtrueにすると、点線の帯と「案」の印になる
@@ -62,7 +62,7 @@ tasks:
   - group: decide
     title: 発表の枠の数
     owner: [主催]
-    status: decide
+    status: consider
     when: now
     note: |-
       発表を1人20分にするか30分にするか。

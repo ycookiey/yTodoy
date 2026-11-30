@@ -20,21 +20,13 @@ import yaml
 WEEKDAYS = "月火水木金土日"
 
 STATUS = {
-    "decide": "決定待ち",
     "consider": "検討中",
-    "waiting": "返事待ち",
+    "waiting": "待ち",
     "todo": "未着手",
     "check": "要確認",
     "doing": "作業中",
 }
 
-# ボードの列。1つの列に複数の状態をまとめ、カードには各タスクの状態をそのまま出す。
-BOARD = [
-    ("decide", "決めること", ["decide", "consider"]),
-    ("waiting", "返事待ち", ["waiting"]),
-    ("todo", "これから", ["todo", "check"]),
-    ("doing", "作業中", ["doing"]),
-]
 
 def periods_of(data: dict) -> dict[str, dict]:
     """日付の無いタスクの、ロードマップの帯の範囲と、ボードに出す時期の名前。"""
@@ -170,13 +162,8 @@ def check(data: dict) -> list[str]:
     return problems
 
 
-def card(task: dict, groups: dict[str, str], periods: dict[str, dict]) -> str:
+def card(task: dict, periods: dict[str, dict]) -> str:
     text = "".join(line.strip() for line in str(task.get("note", "")).splitlines())
-    status = task["status"]
-    top = (
-        f'<span class="area">{esc(groups[task["group"]])}</span>'
-        f'<span class="st s-{status}">{STATUS[status]}</span>'
-    )
     meta = [f'<span class="who">{esc("・".join(task["owner"]))}</span>']
     start, end = as_date(task.get("start")), as_date(task.get("end"))
     if start and end:
@@ -191,18 +178,18 @@ def card(task: dict, groups: dict[str, str], periods: dict[str, dict]) -> str:
     note = f'<p class="note">{esc(text)}</p>' if text else ""
     return (
         f'<article class="card" tabindex="0" role="button" aria-expanded="false"'
-        f' data-owners="{esc(json.dumps(task["owner"], ensure_ascii=False))}" data-status="{status}">'
-        f'<div class="top">{top}</div><h3>{esc(task["title"])}<span class="more" aria-hidden="true">›</span></h3>'
+        f' data-owners="{esc(json.dumps(task["owner"], ensure_ascii=False))}">'
+        f'<h3>{esc(task["title"])}<span class="more" aria-hidden="true">›</span></h3>'
         f'{note}<p class="meta">{"".join(meta)}</p></article>'
     )
 
 
-def columns(cols: list[tuple[str, str, list[dict]]], groups: dict[str, str], periods: dict[str, dict]) -> str:
+def columns(cols: list[tuple[str, str, list[dict]]], periods: dict[str, dict]) -> str:
     out = []
     for key, title, items in cols:
-        cards = "".join(card(t, groups, periods) for t in items)
+        cards = "".join(card(t, periods) for t in items)
         out.append(
-            f'<section class="col col-{key}"><h2><span class="t">{esc(title)}</span>'
+            f'<section class="col col-{key}"><h2><span class="st s-{key}" aria-hidden="true"></span><span class="t">{esc(title)}</span>'
             f'<span class="n" data-count>{len(items)}</span></h2>'
             f'<div class="cards">{cards}</div><p class="none" hidden>なし</p></section>'
         )
@@ -242,10 +229,8 @@ def render(data: dict) -> str:
             f'{esc(name)}<span class="n">{count}</span></button>'
         )
 
-    board_cols = [
-        (key, title, [t for t in ordered if t["status"] in statuses])
-        for key, title, statuses in BOARD
-    ]
+    # ボードの列は状態ごとに1列で、並びはSTATUSの順。
+    board_cols = [(key, label, [t for t in ordered if t["status"] == key]) for key, label in STATUS.items()]
 
     conf = data.get("page", {})
     heading = conf.get("heading", "残りの作業")
@@ -266,7 +251,7 @@ def render(data: dict) -> str:
         "{{TOTAL}}": str(len(tasks)),
         "{{MILESTONES}}": "".join(stones),
         "{{OWNER_BUTTONS}}": "".join(owner_buttons),
-        "{{BOARD}}": columns(board_cols, groups, periods_of(data)),
+        "{{BOARD}}": columns(board_cols, periods_of(data)),
         "{{ROADMAP}}": gantt(data, ordered, groups),
     }.items():
         page = page.replace(key, value)
@@ -292,7 +277,7 @@ TEMPLATE = """<!doctype html>
 :root {
   --bg: #eef0f3; --surface: #ffffff; --lane: #e3e6eb; --line: #d3d8df;
   --fg: #1c2027; --muted: #5d6573; --accent: #2f5bd3; --accent-soft: rgba(47, 91, 211, .10);
-  --s-decide: #a5760a; --s-consider: #7a4fb0; --s-waiting: #2f66b8; --s-todo: #687080; --s-check: #b9541a; --s-doing: #23845a;
+  --s-consider: #a5760a; --s-waiting: #2f66b8; --s-todo: #687080; --s-check: #b9541a; --s-doing: #23845a;
   color-scheme: light;
 }
 * { box-sizing: border-box; }
@@ -332,7 +317,7 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--accent); ou
 .n { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 400; }
 .note-tent { margin: 0; font-size: 12px; color: var(--muted); }
 
-.board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; align-items: start; }
 .col { display: grid; gap: 10px; min-width: 0; background: var(--lane); border-radius: 10px; }
 .col h2 { margin: 0; font-size: 15px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding-bottom: 8px; border-bottom: 2px solid var(--accent); }
 .col h2 .sub { flex-basis: 100%; font-size: 12px; font-weight: 400; color: var(--muted); display: flex; gap: 8px; }
@@ -340,7 +325,6 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--accent); ou
 .none { margin: 0; color: var(--muted); font-size: 13px; }
 
 .card { display: grid; gap: 4px; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; cursor: pointer; }
-.top { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--muted); }
 .st { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; white-space: nowrap; }
 .st::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 .card h3 { margin: 0; font-size: 14px; line-height: 1.55; font-weight: 700; }
@@ -348,11 +332,10 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--accent); ou
 .note { margin: 0; font-size: 13px; line-height: 1.7; opacity: .88; }
 .meta { margin: 2px 0 0; display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 12px; color: var(--muted); }
 .src { flex-basis: 100%; }
-.s-decide { color: var(--s-decide); } .s-consider { color: var(--s-consider); } .s-waiting { color: var(--s-waiting); }
+.s-consider { color: var(--s-consider); } .s-waiting { color: var(--s-waiting); }
 .s-todo { color: var(--s-todo); } .s-check { color: var(--s-check); } .s-doing { color: var(--s-doing); }
-[data-view="board"] .card[data-status="decide"] { border-color: color-mix(in srgb, var(--s-decide) 50%, var(--line)); }
 
-/* ボードの列は灰色の帯にし、カードは題だけを出す。説明と出典は、カードを押して開いたときだけ出す。 */
+/* ボードの列は灰色の帯にする。カードには題・担当・時期を出し、説明と出典はカードを押して開いたときだけ出す。 */
 .col { padding: 12px; }
 .col h2 { border-bottom: 0; padding-bottom: 2px; }
 .card { border-color: transparent; box-shadow: 0 1px 2px rgba(20, 30, 50, .12); }
@@ -360,9 +343,6 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--accent); ou
 .card.open .note, .card.open .src { display: block; }
 .more { display: inline-block; }
 .card.open .more { transform: rotate(90deg); }
-/* 区分の名前はロードマップの見出しに出るので、状態で列を分けるボードのカードでは隠す。 */
-.top .area { display: none; }
-.top { justify-content: flex-start; }
 
 
 /* ロードマップ: 横に日付、1つのタスクに1本の帯 */
