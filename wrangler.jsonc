@@ -1,0 +1,12 @@
+{
+  // 名前はすべてこのファイルにだけ書く。publish.shはscripts/read-config.mjsでここから読む。
+  // 自分の環境で使うときは、name・r2_buckets[0].bucket_name・routesのpatternを自分のものに変える。
+  // 名前に大文字があるとwranglerが設定を読めないので、小文字・数字・-だけにする。
+  "name": "ytodoy",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-09-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "todo.ycookiey.com", "custom_domain": true }],
+  "r2_buckets": [{ "binding": "PAGES", "bucket_name": "ytodoy-pages" }]
+}

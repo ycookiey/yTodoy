@@ -1,0 +1,16 @@
+{
+  "name": "ytodoy",
+  "description": "タスクのYAMLから共有用のページを作り、Cloudflare R2の秘密のパスに公開する",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --port 8791",
+    "types": "wrangler types",
+    "typecheck": "wrangler types && tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "wrangler": "^4.169.1"
+  }
+}

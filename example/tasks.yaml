@@ -1,0 +1,111 @@
+# yTodoyのタスクのYAMLの例(架空の勉強会の準備)。
+#   python build.py example/tasks.yaml --out out/index.html
+#
+# - updated: 一覧の時点の日付。ロードマップの左端になる
+# - event: 締切やイベントの日時。ページの上の「〜まであとN日」の基準。ロードマップはこの日の2日後まで
+# - 残りの日数とロードマップの「今日」の線は、ページを開いた日から数える
+# - page.heading: 見出し。page.brand: 見出しの上の小さな名前。page.until: 「〜まであとN日」の〜
+# - page.title: ブラウザのタブに出す題。無ければbrandとheadingを空白でつなぐ
+# - page.brand_font: brandの字体。Google Fontsのフォントの名前で書く
+# - source: タスクの出典。カードや行を押して説明を開いたときに出る
+# - milestones: 節目の日付。ページの上とロードマップの縦線に出る
+# - periods: 時期(id・label・start・end)。日付の無いタスクの帯と、ボードの時期の名前になる
+# - groups: タスクの区分(id・title)
+# - tasks: group・title・owner(名前の配列)・status・note
+# - status: decide 決定待ち / consider 検討中 / waiting 返事待ち /
+#   todo 未着手 / check 要確認 / doing 作業中
+# - 日付: startとend、またはwhen(periodsのid)。日付が案なら、
+#   dates_tentative(whenだけならwhen_tentative)をtrueにすると、点線の帯と「案」の印になる
+# - milestones[].tentative: trueにすると、ページの上の節目の日付に「案」の印が付く
+# - noteは|-で書くと、行を空白なしでつなぐ(日本語の文の間に空白が入らない)。
+#   「: 」(コロンと空白)を含む文は|-にする(YAMLのキーと読まれるため)
+
+updated: 2027-03-01
+event: 2027-04-17T13:00:00+09:00
+
+page:
+  brand: STUDY MEETUP
+  heading: 残りの作業
+  until: 当日
+
+periods:
+  - id: now
+    label: 今すぐ
+    start: 2027-03-01
+    end: 2027-03-07
+  - id: march
+    label: 3月
+    start: 2027-03-08
+    end: 2027-03-31
+  - id: april
+    label: 当日まで
+    start: 2027-04-01
+    end: 2027-04-16
+
+milestones:
+  - date: 2027-03-20
+    label: 申し込み開始
+  - date: 2027-04-10
+    label: 申し込み締切
+  - date: 2027-04-17
+    label: 当日(13:00)
+
+groups:
+  - id: decide
+    title: 決めること
+  - id: venue
+    title: 会場
+  - id: page
+    title: 告知のページ
+
+tasks:
+  - group: decide
+    title: 発表の枠の数
+    owner: [主催]
+    status: decide
+    when: now
+    note: |-
+      発表を1人20分にするか30分にするか。
+      決まったら、告知のページのタイムテーブルに入れる。
+    source: 打ち合わせ 2/28
+
+  - group: decide
+    title: 懇親会を開くか
+    owner: [主催, 運営]
+    status: consider
+    start: 2027-03-01
+    end: 2027-03-14
+    dates_tentative: true
+    note: 会場の近くの店の空きを見てから決める。
+
+  - group: venue
+    title: 会場の予約
+    owner: [運営]
+    status: waiting
+    start: 2027-03-01
+    end: 2027-03-10
+    note: 会場の担当者の返事待ち。
+
+  - group: venue
+    title: 当日の機材の確認
+    owner: [運営]
+    status: todo
+    when: april
+    when_tentative: true
+    note: プロジェクターとマイクの数を確かめる。
+
+  - group: page
+    title: 告知のページを作る
+    owner: [運営]
+    status: doing
+    start: 2027-03-02
+    end: 2027-03-19
+    note: 申し込み開始の前日までに公開する。
+
+  - group: page
+    title: 申し込みのフォームの文を確かめる
+    owner: [主催]
+    status: check
+    when: march
+    note: |-
+      文の案はできている。確かめてほしい点: 定員と締切の日付。
