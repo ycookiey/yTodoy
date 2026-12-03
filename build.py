@@ -615,7 +615,8 @@ main, main > div { min-width: 0; }
 .g-note .copy { margin: -4px 0 0; }
 .g-track { position: relative; overflow: clip; }
 .g-bar { position: absolute; top: 50%; height: 12px; transform: translateY(-50%); border-radius: 3px; background: currentColor; min-width: 8px; }
-.g-bar.tent { background: transparent; border: 1.5px dashed currentColor; }
+/* A date still a plan: a pale bar; a fixed date: the full colour (most are plans, so the fixed ones stand out). */
+.g-bar.tent { background: color-mix(in srgb, currentColor 32%, var(--bg)); }
 .g-who { position: absolute; top: 50%; transform: translateY(-50%); display: flex; align-items: center; padding-left: 6px; font-size: 11px; color: var(--muted); white-space: nowrap; }
 .who { display: inline-flex; align-items: center; gap: 3px; }
 .who + .when { margin-left: -4px; }
@@ -652,7 +653,6 @@ main, main > div { min-width: 0; }
 .links path { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linejoin: round; }
 .links path.late { stroke: var(--late); }
 .g-bar { z-index: 1; }
-.g-bar.tent { background-color: var(--bg); }
 .g-label { z-index: 2; }
 .g-row.bundle-start { margin-top: 18px; }
 .g-group[data-group="__chain"] + .g-row.bundle-start { margin-top: 0; }
@@ -718,11 +718,11 @@ main, main > div { min-width: 0; }
   </div>
 
   <p class="note-tent" data-for="board">日付の多くはまだ案です。カードを押すと説明が開きます。</p>
+  <p class="note-tent" data-for="roadmap" hidden>薄い帯は、日付がまだ案の作業です。行を押すと説明が開きます。</p>
   <main>
     <div class="board" data-for="board">{{BOARD}}</div>
     <div data-for="roadmap" hidden>{{ROADMAP}}</div>
   </main>
-  <p class="note-tent" data-for="roadmap" hidden>点線の帯は、日付がまだ案の作業です。行を押すと説明が開きます。</p>
 </div>
 
 
