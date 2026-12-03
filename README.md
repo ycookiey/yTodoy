@@ -47,7 +47,7 @@ python build.py <タスクのYAML> --out out/index.html
 
 例と各項目の説明: `example/tasks.yaml`
 
-知らない`group`・`status`・`when`や、日付も`when`も無いタスクがあると、ページを作らずに止まる。
+知らない`group`・`status`・`when`や、日付も`when`も無いタスク、`blocked_by`の無い題・輪になったつながり、`people`の画像が無い名前があると、ページを作らずに止まる。
 
 ## 注意
 
