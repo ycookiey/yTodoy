@@ -909,7 +909,9 @@ main, main > div { min-width: 0; }
 @keyframes flash { 0%, 30% { box-shadow: 0 0 0 3px var(--accent); } 100% { box-shadow: 0 0 0 3px transparent; } }
 @media (prefers-reduced-motion: reduce) { .flash { animation: none; outline: 2px solid var(--accent); } }
 .owners .av { width: 18px; height: 18px; margin: -2px 0 -2px -4px; }
-.g-note { padding: 6px 0 12px calc(2px + 16px); font-size: 13px; border-bottom: 1px solid var(--line); max-width: calc(var(--label) + 560px); position: sticky; left: 0; z-index: 1; background: var(--bg); }
+/* A row's note floats in a box under the row, over the chart, so the chart's lines
+   do not break around it. Placed by the script; one open at a time. */
+.g-note { position: absolute; z-index: 5; width: min(480px, calc(100vw - 48px)); box-sizing: border-box; padding: 10px 14px; font-size: 13px; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 24px rgba(20, 30, 50, .14); }
 .g-note p { margin: 0 0 4px; display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .g-note p + p { display: block; }
 .g-span, .g-src { color: var(--muted); font-size: 12px; }
@@ -923,7 +925,6 @@ main, main > div { min-width: 0; }
   .g-row { min-height: 52px; }
   .g-bar { top: 35px; }
   .g-inner { min-width: 760px; }
-  .g-note { max-width: calc(100vw - 32px); }
 }
 
 
@@ -1131,11 +1132,41 @@ function boot() {
     new ResizeObserver(draw).observe(inner);
     document.querySelectorAll(".views button, .owners button").forEach(b => b.addEventListener("click", () => requestAnimationFrame(draw)));
   }
+  // A row's note opens as a box floating just under the row (one at a time), so the
+  // chart is not pushed apart. It closes on a second press, a press elsewhere, Esc,
+  // or following one of its links.
+  const gantt = document.querySelector(".gantt");
+  let openRow = null;
+  const place = r => {
+    const n = r.nextElementSibling;
+    n.style.top = `${r.offsetTop + r.offsetHeight + 2}px`;
+    n.style.left = `${(gantt ? gantt.scrollLeft : 0) + 12}px`;
+  };
+  const closeNote = focus => {
+    if (!openRow) return;
+    const r = openRow;
+    openRow = null;
+    r.setAttribute("aria-expanded", "false");
+    r.nextElementSibling.hidden = true;
+    if (focus) r.focus();
+  };
+  const openNote = r => {
+    closeNote(false);
+    openRow = r;
+    r.setAttribute("aria-expanded", "true");
+    r.nextElementSibling.hidden = false;
+    place(r);
+  };
   document.querySelectorAll(".g-row").forEach(r => {
-    const flip = () => { const open = r.getAttribute("aria-expanded") !== "true"; r.setAttribute("aria-expanded", String(open)); r.nextElementSibling.hidden = !open; };
+    const flip = () => (openRow === r ? closeNote(false) : openNote(r));
     r.addEventListener("click", e => { if (!e.target.closest(".copy, .jump")) flip(); });
     r.addEventListener("keydown", e => { if (e.target === r && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); flip(); } });
+    r.nextElementSibling.addEventListener("click", e => { if (e.target.closest(".jump")) closeNote(false); });
   });
+  document.addEventListener("click", e => { if (openRow && !e.target.closest(".g-note, .g-row")) closeNote(false); });
+  document.addEventListener("keydown", e => { if (e.key === "Escape" && openRow) closeNote(true); });
+  window.addEventListener("resize", () => { if (openRow) place(openRow); });
+  if (gantt) gantt.addEventListener("scroll", () => { if (openRow) place(openRow); });
   document.querySelectorAll(".views button").forEach(b => b.addEventListener("click", () => { state.view = b.dataset.view; apply(); save(); }));
   document.querySelectorAll(".owners button").forEach(b => b.addEventListener("click", () => { state.owner = b.dataset.owner; apply(); }));
   const toggle = c => { const open = !c.classList.contains("open"); c.classList.toggle("open", open); c.setAttribute("aria-expanded", String(open)); };
