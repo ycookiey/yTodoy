@@ -1,20 +1,29 @@
 """タスクのYAMLから、人と共有する1枚のHTMLのページを作る。
 
     python build.py <タスクのYAML> [--out out/index.html]
+    python build.py <タスクのYAML> --serve [--port 8793]
 
 ページは静的で、タスクをボード(状態の列)とロードマップ(日付の軸の帯)の2通りでHTMLに書き込む。
 見方の切り替え・担当での絞り込み・残りの日数の計算は、ページの中のスクリプトでする。
+
+--serveは、同じボードを手元(127.0.0.1)のサーバーで出し、検討中とToDoのカードを
+ドラッグで並べ替えられるようにする。並べ替えた順は、YAMLのorderの行だけを書き換えて保存する。
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
+import os
 import re
+import socket
 import base64
 import datetime as dt
 import html
 import json
 import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import yaml
@@ -262,7 +271,30 @@ def check(data: dict) -> list[str]:
         if state.get(title) is None and loops(title):
             problems.append(f"blocked_byが輪になっている(「{title}」から)")
             break
+    order = data.get("order")
+    if order is not None and not isinstance(order, list):
+        problems.append("orderは題の配列にする")
+    elif order:
+        titles = {t.get("title") for t in data.get("tasks", [])}
+        seen: set[str] = set()
+        for entry in order:
+            if not isinstance(entry, str):
+                problems.append(f"orderの{entry!r}: 題(文字列)にする")
+            elif entry in seen:
+                problems.append(f"orderに「{entry}」が2回ある")
+            elif entry not in titles:
+                problems.append(f"orderの「{entry}」がtasksに無い(題を変えたなら、orderの題も直す。済んで消したなら、orderからも消す)")
+            else:
+                seen.add(entry)
     return problems
+
+
+def ranked(data: dict, ordered: list[dict]) -> list[dict]:
+    """The tasks by importance: those in `order` first, in its order, then
+    the rest in `ordered` (group, then end date)."""
+    rank = {title: i for i, title in enumerate(data.get("order") or [])}
+    listed = sorted((t for t in ordered if t["title"] in rank), key=lambda t: rank[t["title"]])
+    return listed + [t for t in ordered if t["title"] not in rank]
 
 
 COPY_ICON = (
@@ -283,6 +315,7 @@ IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
 
 def load_people(data: dict, base: Path) -> list[str]:
     """Reads the YAML's `people` into PEOPLE; returns what is wrong with it."""
+    PEOPLE.clear()
     problems = []
     for name, file in (data.get("people") or {}).items():
         image = base / str(file)
@@ -376,7 +409,17 @@ def blocked_line(task: dict, prefix: str) -> str:
             + link_line(FOLLOWERS.get(task["title"], []), prefix, "後続タスク", "after"))
 
 
-def card(task: dict, periods: dict[str, dict]) -> str:
+#: On a card of the reorder page (--serve): says the card can be dragged.
+GRIP = (
+    '<svg class="grip" viewBox="0 0 10 18" aria-hidden="true">'
+    + "".join(f'<circle cx="{x}" cy="{y}" r="1.4"/>' for y in (3, 9, 15) for x in (2.5, 7.5))
+    + "</svg>"
+)
+
+
+def card(task: dict, periods: dict[str, dict], group: str = "", sortable: bool = False) -> str:
+    """A card of the board. `group` is the group's title, put in the meta line
+    where the column is not under group headings."""
     text = "".join(line.strip() for line in str(task.get("note", "")).splitlines())
     meta = [who(task["owner"])]
     start, end = as_date(task.get("start")), as_date(task.get("end"))
@@ -388,12 +431,16 @@ def card(task: dict, periods: dict[str, dict]) -> str:
         when = periods[task["when"]]["label"]
         end = periods[task["when"]]["end"]
     meta.append(f'<span class="when" data-end="{end.isoformat()}">{esc(when)}</span>')
+    if group:
+        meta.append(f'<span class="grp">{esc(group)}</span>')
     if task.get("source"):
         meta.append(f'<span class="src">{esc(task["source"])}</span>')
     note = f'<p class="note">{note_html(text)}</p>' if text else ""
+    keys = ' aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"' if sortable else ""
     return (
         f'<article class="card" id="c-{TASK_INDEX[task["title"]]}" data-status="{task["status"]}" tabindex="0" role="button" aria-expanded="false"'
-        f' data-owners="{esc(json.dumps(task["owner"], ensure_ascii=False))}">'
+        f' data-owners="{esc(json.dumps(task["owner"], ensure_ascii=False))}"{keys}>'
+        f'{GRIP if sortable else ""}'
         f'<div class="card-head"><h3>{esc(task["title"])}<span class="more" aria-hidden="true">›</span></h3>'
         f'{copy_button(task["title"])}</div>'
         f'{blocked_line(task, "c")}{note}<p class="meta">{"".join(meta)}</p></article>'
@@ -405,30 +452,48 @@ def card(task: dict, periods: dict[str, dict]) -> str:
 #: of columns that are mostly empty.
 BOARD_COLUMNS = [("consider", ["consider"]), ("waiting", ["waiting"]), ("todo", ["doing", "check", "todo"])]
 
+#: The columns whose cards follow the YAML's `order` (most important first)
+#: across groups; the others stay under their groups' names.
+RANKED_COLUMNS = ("consider", "todo")
 
-def columns(cols: list[tuple[str, str, list[dict]]], periods: dict[str, dict], groups: dict[str, str]) -> str:
+
+def columns(cols: list[tuple[str, str, list[dict]]], periods: dict[str, dict], groups: dict[str, str],
+            sortable: bool = False) -> str:
+    """The board. In RANKED_COLUMNS each card says its group; on the reorder
+    page (`sortable`) each run of cards that can be reordered among itself
+    is marked with data-sort."""
     out = []
     for key, title, items in cols:
         blocks: list[str] = []
+        ranked_col = key in RANKED_COLUMNS
+        sort_attr = " data-sort" if sortable and ranked_col else ""
+
+        def cards_of(tasks: list[dict]) -> str:
+            return "".join(card(x, periods, groups[x["group"]] if ranked_col else "", bool(sort_attr)) for x in tasks)
+
         # In-progress and to-check work first, each under its status as the heading.
         for status in ("doing", "check"):
             mine = [t for t in items if t["status"] == status and key != status]
             if mine:
                 blocks.append(
-                    f'<div class="area area-{status}"><h3 class="area-name">{STATUS[status]}</h3>'
-                    f'{"".join(card(x, periods) for x in mine)}</div>'
+                    f'<div class="area area-{status}"{sort_attr}><h3 class="area-name">{STATUS[status]}</h3>'
+                    f'{cards_of(mine)}</div>'
                 )
         rest = [t for t in items if t["status"] not in ("doing", "check") or key in ("doing", "check")]
-        # The cards under their group's name, said once per run of the group.
-        run: list[dict] = []
-        for i, t in enumerate(rest):
-            run.append(t)
-            if i + 1 == len(rest) or rest[i + 1]["group"] != t["group"]:
-                blocks.append(
-                    f'<div class="area"><h3 class="area-name">{esc(groups[t["group"]])}</h3>'
-                    f'{"".join(card(x, periods) for x in run)}</div>'
-                )
-                run = []
+        if ranked_col:
+            if rest:
+                blocks.append(f'<div class="area"{sort_attr}>{cards_of(rest)}</div>')
+        else:
+            # The cards under their group's name, said once per run of the group.
+            run: list[dict] = []
+            for i, t in enumerate(rest):
+                run.append(t)
+                if i + 1 == len(rest) or rest[i + 1]["group"] != t["group"]:
+                    blocks.append(
+                        f'<div class="area"><h3 class="area-name">{esc(groups[t["group"]])}</h3>'
+                        f'{cards_of(run)}</div>'
+                    )
+                    run = []
         cards = "".join(blocks)
         out.append(
             f'<section class="col col-{key}"><h2><span class="st s-{key}" aria-hidden="true"></span><span class="t">{esc(title)}</span>'
@@ -438,7 +503,9 @@ def columns(cols: list[tuple[str, str, list[dict]]], periods: dict[str, dict], g
     return "".join(out)
 
 
-def render(data: dict) -> str:
+def render(data: dict, serve: dict | None = None) -> str:
+    """The page. With `serve` ({"version": the YAML's version}), the reorder
+    page of --serve: the same page with the cards of RANKED_COLUMNS draggable."""
     updated = as_date(data["updated"])
     event = dt.datetime.fromisoformat(str(data["event"]))
     tasks = data["tasks"]
@@ -446,6 +513,10 @@ def render(data: dict) -> str:
     group_order = [g["id"] for g in data["groups"]]
     periods = periods_of(data)
     ordered = sorted(tasks, key=lambda t: (group_order.index(t["group"]), span_of(t, periods)[1]))
+    by_rank = ranked(data, ordered)
+    # Filled afresh each time: --serve renders the page again on each change.
+    for table in (TASK_INDEX, TASK_STATUS, FOLLOWERS):
+        table.clear()
     TASK_INDEX.update({t["title"]: i for i, t in enumerate(tasks)})
     TASK_STATUS.update({t["title"]: t["status"] for t in tasks})
     for t in tasks:
@@ -477,8 +548,28 @@ def render(data: dict) -> str:
             f'{icon_of(name)}{esc(name)}<span class="n">{count}</span></button>'
         )
 
-    # ボードの列は状態ごとに1列で、並びはSTATUSの順。
-    board_cols = [(key, STATUS[key], [t for t in ordered if t["status"] in statuses]) for key, statuses in BOARD_COLUMNS]
+    # ボードの列はBOARD_COLUMNSの順。検討中とToDoはorderの順、待ちは区分ごと。
+    board_cols = [
+        (key, STATUS[key], [t for t in (by_rank if key in RANKED_COLUMNS else ordered) if t["status"] in statuses])
+        for key, statuses in BOARD_COLUMNS
+    ]
+    serve_state, serve_head, serve_body = "", "", ""
+    board_note = "日付の多くはまだ案です。カードを押すと説明が開きます。"
+    if serve is not None:
+        state = {
+            "version": serve["version"],
+            "titles": [t["title"] for t in tasks],
+            "sequence": [TASK_INDEX[t["title"]] for t in by_rank],
+        }
+        state_json = json.dumps(state, ensure_ascii=False).replace("</", "<\\/")
+        serve_state = f'<script id="serve-state" type="application/json">{state_json}</script>'
+        serve_head, serve_body = SERVE_CSS, SERVE_JS
+        board_note = (
+            "検討中とToDoのカードは、上下にドラッグするか、カードを選んでAlt+↑・Alt+↓を押すと並べ替わります。"
+            "並べ替えた順はYAMLのorderに保存します。"
+            '<span class="saved" role="status" aria-live="polite" hidden></span>'
+            '<span class="sr-only" aria-live="polite" data-moved></span>'
+        )
 
     conf = data.get("page", {})
     heading = conf.get("heading", "残りの作業")
@@ -499,8 +590,12 @@ def render(data: dict) -> str:
         "{{TOTAL}}": str(len(tasks)),
         "{{MILESTONES}}": "".join(stones),
         "{{OWNER_BUTTONS}}": "".join(owner_buttons),
-        "{{BOARD}}": columns(board_cols, periods_of(data), groups),
+        "{{BOARD}}": columns(board_cols, periods_of(data), groups, sortable=serve is not None),
         "{{ROADMAP}}": gantt(data, ordered, groups),
+        "{{BOARD_NOTE}}": board_note,
+        "{{SERVE_STATE}}": serve_state,
+        "{{SERVE_HEAD}}": serve_head,
+        "{{SERVE_BODY}}": serve_body,
     }.items():
         page = page.replace(key, value)
     return page
@@ -719,7 +814,7 @@ main, main > div { min-width: 0; }
   .stones li:nth-child(even) { padding-left: 12px; border-left: 1px solid var(--line); }
 }
 @media (prefers-reduced-motion: reduce) { .more { transition: none; } }
-</style>
+</style>{{SERVE_HEAD}}
 </head>
 <body>
 <div class="page">
@@ -739,17 +834,19 @@ main, main > div { min-width: 0; }
     <div class="owners" role="group" aria-label="担当で絞り込む">{{OWNER_BUTTONS}}</div>
   </div>
 
-  <p class="note-tent" data-for="board">日付の多くはまだ案です。カードを押すと説明が開きます。</p>
+  <p class="note-tent" data-for="board">{{BOARD_NOTE}}</p>
   <p class="note-tent" data-for="roadmap" hidden>薄い帯は、日付がまだ案の作業です。行を押すと説明が開きます。</p>
   <main>
     <div class="board" data-for="board">{{BOARD}}</div>
     <div data-for="roadmap" hidden>{{ROADMAP}}</div>
   </main>
+  {{SERVE_STATE}}
 </div>
 
 
 <script>
-(() => {
+// A function, so the reorder page (--serve) can run it again after it replaces the page's contents.
+function boot() {
   const root = document.documentElement;
   const DAY = 86400000;
   const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -931,18 +1028,438 @@ main, main > div { min-width: 0; }
     if (navigator.clipboard) navigator.clipboard.writeText(b.dataset.copy).then(done, () => {});
   }));
   apply();
-})();
-</script>
+}
+boot();
+</script>{{SERVE_BODY}}
 </body>
 </html>
 """
+
+
+#: The reorder page's additions (--serve only; the published page has none).
+SERVE_CSS = """<style>
+/* The columns that can be reordered on a tint of the accent, so the page reads as the one that edits. */
+.col-consider, .col-todo { background: color-mix(in srgb, var(--accent) 9%, var(--lane)); }
+/* The grip in a slightly wider left padding (the title moves 6px right), level with the title's first line. */
+[data-sort] > .card { position: relative; cursor: grab; padding-left: 20px; }
+.grip { position: absolute; left: 6px; top: 15px; width: 8px; height: 16px; fill: var(--muted); touch-action: none; }
+.card.dragging { z-index: 5; cursor: grabbing; box-shadow: 0 10px 28px rgba(20, 30, 50, .28); }
+body.sorting, body.sorting * { cursor: grabbing !important; user-select: none; }
+.saved { margin-left: 10px; color: var(--fg); font-weight: 700; }
+.saved.error { color: var(--late); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+</style>"""
+
+SERVE_JS = """<script>
+// The reorder page (--serve). A card is dragged (or moved with Alt+Up/Down) within its run of
+// cards; each move posts the whole order to the server, which writes it to the YAML's `order`.
+// The page also follows changes of the YAML on disk, keeping the scroll and the opened cards.
+(() => {
+  let st = JSON.parse(document.getElementById("serve-state").textContent);
+  let broken = false;  // the YAML on disk has problems: no reordering until it is fixed
+  let saving = 0, saves = 0, gen = 0, refreshing = false, queue = Promise.resolve();
+  let drag = null, suppress = false, hideTimer = 0;
+  const say = (text, error = false) => {
+    const el = document.querySelector(".saved");
+    if (!el) return;
+    clearTimeout(hideTimer);
+    el.textContent = text;
+    el.classList.toggle("error", error);
+    el.hidden = false;
+    if (!error) hideTimer = setTimeout(() => { el.hidden = true; }, 4000);
+  };
+  const idOf = card => Number(card.id.slice(2));
+  const cardsIn = list => [...list.children].filter(el => el.classList.contains("card"));
+  const sortable = card => !!(card && card.parentElement && card.parentElement.hasAttribute("data-sort"));
+
+  const refresh = async () => {
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      let res;
+      try { res = await fetch("/", { cache: "no-store" }); }
+      catch (e) { say("サーバーにつながらない", true); return; }
+      const doc = new DOMParser().parseFromString(await res.text(), "text/html");
+      const fresh = doc.querySelector(".page");
+      if (!res.ok || !fresh || !doc.getElementById("serve-state")) {
+        broken = true;
+        st.version = res.headers.get("X-Version") || st.version;
+        say("YAMLに誤りがある: " + [...doc.querySelectorAll("li")].map(li => li.textContent).join(" / "), true);
+        return;
+      }
+      broken = false;
+      const titleOf = el => st.titles[Number(el.id.slice(2))];
+      const keep = {
+        y: scrollY,
+        open: [...document.querySelectorAll(".card.open")].map(titleOf),
+        rows: [...document.querySelectorAll('.g-row[aria-expanded="true"]')].map(titleOf),
+        owner: document.querySelector('.owners button[aria-pressed="true"]')?.dataset.owner || "",
+        focus: document.activeElement?.classList.contains("card") ? titleOf(document.activeElement) : null,
+      };
+      document.querySelector(".page").innerHTML = fresh.innerHTML;
+      st = JSON.parse(document.getElementById("serve-state").textContent);
+      boot();
+      const at = new Map(st.titles.map((t, i) => [t, i]));
+      const find = (prefix, title) => at.has(title) ? document.getElementById(prefix + at.get(title)) : null;
+      if (keep.owner) document.querySelector(`.owners button[data-owner="${CSS.escape(keep.owner)}"]`)?.click();
+      keep.open.forEach(t => find("c-", t)?.click());
+      keep.rows.forEach(t => find("r-", t)?.click());
+      if (keep.focus) find("c-", keep.focus)?.focus({ preventScroll: true });
+      scrollTo(0, keep.y);
+    } finally { refreshing = false; }
+  };
+
+  const save = async () => {
+    saving++;
+    try {
+      const res = await fetch("/api/order", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ version: st.version, order: st.sequence.map(i => st.titles[i]) }),
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error || `HTTP ${res.status}`);
+      st.version = body.version;
+      say("保存した");
+    } catch (e) {
+      // Back to the order the YAML holds; the moves queued after this one are dropped.
+      gen++;
+      await refresh();
+      say(`保存できなかった: ${e.message}`, true);
+    } finally { saving--; }
+  };
+
+  // The moved card goes just before the card now after it in its run (at the end of the
+  // run: just after the card before it); every other task keeps its place in the order.
+  const commit = card => {
+    const id = idOf(card), run = cardsIn(card.parentElement).map(idOf), at = run.indexOf(id);
+    if (run.length < 2) return;
+    const seq = st.sequence.filter(x => x !== id);
+    if (at < run.length - 1) seq.splice(seq.indexOf(run[at + 1]), 0, id);
+    else seq.splice(seq.indexOf(run[at - 1]) + 1, 0, id);
+    if (seq.every((x, i) => x === st.sequence[i])) return;
+    st.sequence = seq;
+    saves++;
+    const g = gen;
+    queue = queue.then(() => g === gen ? save() : undefined);
+  };
+
+  // Dragging: the card follows the pointer and the other cards of its run make room.
+  const place = () => {
+    const { card, list } = drag;
+    card.style.transform = "";
+    const top = drag.y - drag.grab, mid = top + card.offsetHeight / 2;
+    const others = cardsIn(list).filter(c => c !== card && !c.hidden);
+    const next = others.find(o => { const r = o.getBoundingClientRect(); return mid < r.top + r.height / 2; });
+    if (next) { if (card.nextElementSibling !== next) next.before(card); }
+    else if (others.length && card.previousElementSibling !== others[others.length - 1]) others[others.length - 1].after(card);
+    card.style.transform = `translateY(${top - card.getBoundingClientRect().top}px)`;
+  };
+  // Near the window's top or bottom edge, the page scrolls, faster closer to the edge.
+  const scrollLoop = () => {
+    if (!drag || !drag.on) return;
+    const edge = 56, y = drag.y;
+    const v = y < edge ? -Math.ceil((edge - y) / 4) : y > innerHeight - edge ? Math.ceil((y - innerHeight + edge) / 4) : 0;
+    if (v) { scrollBy(0, v); place(); }
+    requestAnimationFrame(scrollLoop);
+  };
+  document.addEventListener("pointerdown", e => {
+    if (e.button !== 0 || broken || drag) return;
+    const card = e.target.closest(".card");
+    if (!sortable(card) || e.target.closest(".copy, .jump, a, button")) return;
+    // A finger on the card scrolls the page; it drags only from the grip.
+    if (e.pointerType !== "mouse" && !e.target.closest(".grip")) return;
+    drag = { card, list: card.parentElement, id: e.pointerId, x0: e.clientX, y0: e.clientY, y: e.clientY, on: false };
+  });
+  document.addEventListener("pointermove", e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    drag.y = e.clientY;
+    if (!drag.on) {
+      if (Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 5) return;
+      drag.on = true;
+      drag.grab = drag.y0 - drag.card.getBoundingClientRect().top;
+      drag.next = drag.card.nextElementSibling;
+      drag.card.classList.add("dragging");
+      document.body.classList.add("sorting");
+      getSelection()?.removeAllRanges();
+      try { drag.card.setPointerCapture(e.pointerId); } catch (_) {}
+      requestAnimationFrame(scrollLoop);
+    }
+    e.preventDefault();
+    place();
+  });
+  const end = (e, cancel) => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const d = drag;
+    drag = null;
+    if (!d.on) return;
+    d.card.classList.remove("dragging");
+    d.card.style.transform = "";
+    document.body.classList.remove("sorting");
+    // The release is not a press: the card does not open.
+    suppress = true;
+    setTimeout(() => { suppress = false; }, 0);
+    if (cancel) { if (d.next) d.next.before(d.card); else d.list.append(d.card); return; }
+    commit(d.card);
+  };
+  document.addEventListener("pointerup", e => end(e, false));
+  document.addEventListener("pointercancel", e => end(e, true));
+  addEventListener("click", e => { if (suppress) { suppress = false; e.stopPropagation(); e.preventDefault(); } }, true);
+
+  // Keyboard: Alt+Up/Down on a card moves it past the card above or below.
+  document.addEventListener("keydown", e => {
+    if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown") || broken || drag) return;
+    const card = e.target;
+    if (!(card instanceof Element) || !card.classList.contains("card") || !sortable(card)) return;
+    e.preventDefault();
+    const shown = () => cardsIn(card.parentElement).filter(c => !c.hidden);
+    const others = shown(), to = others[others.indexOf(card) + (e.key === "ArrowUp" ? -1 : 1)];
+    if (!to) return;
+    if (e.key === "ArrowUp") to.before(card); else to.after(card);
+    card.focus({ preventScroll: true });
+    card.scrollIntoView({ block: "nearest" });
+    const moved = document.querySelector("[data-moved]");
+    if (moved) moved.textContent = `${shown().indexOf(card) + 1}番目に移した`;
+    commit(card);
+  });
+
+  // The YAML changed on disk (edited, or saved by another tab): show it.
+  const poll = async () => {
+    if (saving || drag || refreshing || document.hidden) return;
+    const before = saves;
+    try {
+      const res = await fetch("/api/version", { cache: "no-store" });
+      const { version } = await res.json();
+      if (saving || drag || saves !== before) return;
+      if (version !== st.version) await refresh();
+    } catch (e) {}
+  };
+  setInterval(poll, 1000);
+  document.addEventListener("visibilitychange", poll);
+})();
+</script>"""
+
+
+def file_version(raw: bytes) -> str:
+    """The YAML's version for the reorder page: changes whenever a byte does."""
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def yaml_scalar(text: str) -> str:
+    """A title as a YAML list item's value: as is where YAML reads it back the
+    same, else double-quoted (a JSON string is a YAML double-quoted scalar)."""
+    try:
+        if yaml.safe_load(f"- {text}") == [text]:
+            return text
+    except yaml.YAMLError:
+        pass
+    return json.dumps(text, ensure_ascii=False)
+
+
+def write_order(raw: bytes, titles: list[str]) -> bytes:
+    """The YAML with its top-level `order` set to `titles`. Only the order
+    block's lines change (inserted before `groups:` and the comment lines
+    right above it, if there is none); every other byte, comment and line
+    ending stays. Comments inside the block are not kept. Raises ValueError
+    if the result would read differently apart from `order`."""
+    bom = b"\xef\xbb\xbf" if raw.startswith(b"\xef\xbb\xbf") else b""
+    text = raw[len(bom):].decode("utf-8")
+    nl = "\r\n" if "\r\n" in text else "\n"
+    lines = text.splitlines(keepends=True)
+    items = [f"  - {yaml_scalar(t)}{nl}" for t in titles]
+    start = next((i for i, line in enumerate(lines) if re.match(r"order:(\s|$)", line)), None)
+    if start is not None:
+        # The block: the key's line, then lines indented or starting with "- "; blank lines
+        # count only when more of the block follows. A line at column 0 ends it.
+        end = j = start + 1
+        while j < len(lines):
+            line = lines[j]
+            if not line.strip():
+                j += 1
+            elif line[0] in " \t" or re.match(r"-(\s|$)", line):
+                end = j = j + 1
+            else:
+                break
+        head = lines[start]
+        if re.fullmatch(r"order:[ \t]*(#.*)?", head.rstrip("\r\n")):
+            # Block form: the key's line stays, with any comment on it.
+            new = [head if head.endswith("\n") else head + nl] + items
+        else:
+            new = [f"order:{nl}"] + items
+        if end == len(lines) and not lines[-1].endswith("\n"):
+            new[-1] = new[-1].rstrip("\r\n")
+        lines[start:end] = new
+    else:
+        block = [f"order:{nl}"] + items + [nl]
+        g = next((i for i, line in enumerate(lines) if re.match(r"groups:(\s|$)", line)), None)
+        if g is None:
+            if lines and not lines[-1].endswith("\n"):
+                lines[-1] += nl
+            lines += [nl] + block[:-1]
+        else:
+            while g > 0 and lines[g - 1].startswith("#"):
+                g -= 1
+            lines[g:g] = block
+    out = "".join(lines)
+    old, new_data = yaml.safe_load(text), yaml.safe_load(out)
+    rest = lambda d: {k: v for k, v in d.items() if k != "order"}  # noqa: E731
+    if new_data.get("order") != titles or rest(old) != rest(new_data):
+        raise ValueError("orderを書き換えると、ほかの値も変わってしまう")
+    return bom + out.encode("utf-8")
+
+
+class LocalServer(ThreadingHTTPServer):
+    """127.0.0.1 only, and the port held alone (on Windows, SO_REUSEADDR
+    would let a second server bind the same port)."""
+    daemon_threads = True
+    allow_reuse_address = False
+
+    def server_bind(self) -> None:
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+
+def serve(src: Path, port: int) -> int:
+    """The reorder page of `src` on http://127.0.0.1:<port>/ until Ctrl+C."""
+    lock = threading.Lock()
+    base = src.resolve().parent
+
+    def load() -> tuple[bytes, str, dict | None, list[str]]:
+        raw = src.read_bytes()
+        version = file_version(raw)
+        try:
+            data = yaml.safe_load(raw.decode("utf-8-sig"))
+            if not isinstance(data, dict):
+                return raw, version, None, ["YAMLの一番上が項目の集まりでない"]
+            return raw, version, data, check(data) + load_people(data, base)
+        except (yaml.YAMLError, UnicodeDecodeError, AttributeError, KeyError, TypeError, ValueError) as e:
+            return raw, version, None, [f"YAMLを読めない: {e}"]
+
+    def host_ok(host: str | None) -> bool:
+        """The names of 127.0.0.1 with the port: 127.0.0.1, localhost and *.localhost
+        (which browsers send to this PC without asking DNS, so a page elsewhere cannot
+        reach the server under a name of its own that points at 127.0.0.1)."""
+        host = (host or "").lower()
+        return host in (f"127.0.0.1:{port}", f"localhost:{port}") or bool(
+            re.fullmatch(rf"[a-z0-9-]+(\.[a-z0-9-]+)*\.localhost:{port}", host))
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *_) -> None:
+            pass
+
+        def send(self, code: int, body: bytes = b"", kind: str = "text/plain; charset=utf-8",
+                 headers: dict | None = None) -> None:
+            self.send_response(code)
+            self.send_header("Content-Type", kind)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            for k, v in (headers or {}).items():
+                self.send_header(k, v)
+            self.end_headers()
+            self.wfile.write(body)
+
+        def send_json(self, value: dict, code: int = 200) -> None:
+            self.send(code, json.dumps(value, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+        def do_GET(self) -> None:
+            if not host_ok(self.headers.get("Host")):
+                return self.send(403)
+            path = self.path.partition("?")[0]
+            if path == "/api/version":
+                return self.send_json({"version": file_version(src.read_bytes())})
+            if path != "/":
+                return self.send(404)
+            with lock:
+                raw, version, data, problems = load()
+                if problems:
+                    return self.send(500, problem_page(problems, version), "text/html; charset=utf-8",
+                                     {"X-Version": version})
+                page = render(data, {"version": version})
+            self.send(200, page.encode("utf-8"), "text/html; charset=utf-8")
+
+        def do_POST(self) -> None:
+            if not host_ok(self.headers.get("Host")):
+                return self.send(403)
+            # Only the page's own requests: a page from elsewhere sends its own origin.
+            origin = self.headers.get("Origin") or ""
+            if not (origin.startswith("http://") and host_ok(origin[len("http://"):])):
+                return self.send(403)
+            if self.path != "/api/order":
+                return self.send(404)
+            if not (self.headers.get("Content-Type") or "").startswith("application/json"):
+                return self.send(415)
+            length = int(self.headers.get("Content-Length") or 0)
+            if length > 1_000_000:
+                return self.send(413)
+            try:
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                order = body["order"]
+            except (ValueError, KeyError, TypeError):
+                return self.send_json({"error": "送られた順を読めない"}, 400)
+            with lock:
+                raw, version, data, problems = load()
+                if problems:
+                    return self.send_json({"error": "YAMLに誤りがある"}, 409)
+                if body.get("version") != version:
+                    return self.send_json({"error": "YAMLがほかの所で書き換わった"}, 409)
+                titles = [t["title"] for t in data["tasks"]]
+                if (not isinstance(order, list) or not all(isinstance(t, str) for t in order)
+                        or len(set(order)) != len(order) or sorted(order) != sorted(titles)):
+                    return self.send_json({"error": "タスクの題が今のYAMLと合わない"}, 409)
+                try:
+                    out = write_order(raw, order)
+                except ValueError as e:
+                    return self.send_json({"error": str(e)}, 500)
+                if out != raw:
+                    tmp = src.with_name(src.name + ".ytodoy-tmp")
+                    tmp.write_bytes(out)
+                    os.replace(tmp, src)
+                    print(f"orderを保存した({dt.datetime.now():%H:%M:%S})", flush=True)
+            self.send_json({"version": file_version(out)})
+
+    try:
+        server = LocalServer(("127.0.0.1", port), Handler)
+    except OSError as e:
+        print(f"ポート{port}を使えない: {e}", file=sys.stderr)
+        return 1
+    problems = load()[3]
+    if problems:
+        print("YAMLに誤りがある(直すと、ページが読み直す):\n" + "\n".join(problems), file=sys.stderr)
+    print(f"並べ替えのページ: http://127.0.0.1:{port}/ (止めるにはCtrl+C)", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+def problem_page(problems: list[str], version: str) -> bytes:
+    """The reorder page while the YAML has problems: them, and a check each
+    second that loads the page again once the file changes."""
+    items = "".join(f"<li>{esc(p)}</li>" for p in problems)
+    return (
+        '<!doctype html><html lang="ja"><meta charset="utf-8"><title>YAMLに誤りがある</title>'
+        '<body style="font:14px/1.7 sans-serif;margin:32px">'
+        f'<h1 style="font-size:18px">YAMLに誤りがあり、ページを作れない</h1><ul>{items}</ul>'
+        '<p>直して保存すると、このページを読み直す。</p>'
+        f'<script>setInterval(async () => {{ try {{ const r = await fetch("/api/version", {{ cache: "no-store" }});'
+        f' if ((await r.json()).version !== "{version}") location.reload(); }} catch (e) {{}} }}, 1000);</script>'
+    ).encode("utf-8")
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="タスクのYAMLから共有用のページを作る")
     parser.add_argument("src", help="タスクのYAML")
     parser.add_argument("--out", default="out/index.html", help="書き出すHTML(既定: out/index.html)")
+    parser.add_argument("--serve", action="store_true",
+                        help="手元のサーバーでボードを出し、ドラッグでorderを並べ替えられるようにする")
+    parser.add_argument("--port", type=int, default=8793, help="--serveのポート(既定: 8793)")
     args = parser.parse_args()
+    if args.serve:
+        return serve(Path(args.src), args.port)
     data = yaml.safe_load(Path(args.src).read_text(encoding="utf-8"))
     problems = check(data) + load_people(data, Path(args.src).resolve().parent)
     if problems:
