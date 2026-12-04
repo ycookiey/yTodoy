@@ -34,6 +34,12 @@
 # - efforts: 作業の重さの段(id・label)。軽いものから順に書く。書かなくてよい
 # - effort: タスクの重さ(effortsのid)。カードの日付と区分の名前の並びに、labelが小さく出る。
 #   ロードマップでは、行を押して開いた説明に出る。並びの順には関係しない。無いidがあると止まる
+# - milestones[].id・after_label: 「この節目の後でよい」タスクを示すときに書く。idはafterで指す名前、
+#   after_labelは印と区切りの線に出る短い言葉(例: 締切の後)
+# - after: そのタスクは、この節目(milestonesのid)の後でよい。ボードの検討中とToDoの列では、afterの無い
+#   タスクの下に、節目の日付の順に分かれて並び、その上にafter_labelの線が入る(それぞれの中はorderの順。
+#   作業中・要確認は分けない)。カードとロードマップの行には、after_labelの小さな印が付く。
+#   並べ替えのページでは、線をまたいでは動かせない。無いidや、after_labelの無い節目を指すと止まる
 
 updated: 2027-03-01
 event: 2027-04-17T13:00:00+09:00
@@ -60,8 +66,10 @@ periods:
 milestones:
   - date: 2027-03-20
     label: 申し込み開始
-  - date: 2027-04-10
+  - id: entry_close
+    date: 2027-04-10
     label: 申し込み締切
+    after_label: 締切の後
   - date: 2027-04-17
     label: 当日(13:00)
 
@@ -125,6 +133,7 @@ tasks:
     when: april
     effort: quick
     when_tentative: true
+    after: entry_close
     note: プロジェクターとマイクの数を確かめる。
 
   - group: page

@@ -54,7 +54,7 @@ python build.py <タスクのYAML> --serve
 ```
 
 - `http://127.0.0.1:8793/`(yLocalhostyを動かしていれば`http://tasks.localhost/`)を開く。ポートは`--port <番号>`で変えられる
-- 検討中とToDoのカードを上下にドラッグするか、カードを選んで`Alt+↑`・`Alt+↓`を押す。動かせるのは同じ列の中(ToDoの列では作業中・要確認・それ以外の区切りの中)だけ
+- 検討中とToDoのカードを上下にドラッグするか、カードを選んで`Alt+↑`・`Alt+↓`を押す。動かせるのは同じ列の中(ToDoの列では作業中・要確認・それ以外の区切りの中、`after`の線がある列では線の上と下のそれぞれの中)だけ
 - 動かすたびに、YAMLの`order`の行だけを書き換えて保存する。ほかの行・コメント・改行の形は変えない。`order`が無ければ`groups:`の前に足す。`order`の中に書いたコメントは消える
 - 並べ替えのページは、YAMLをエディタで書き換えると、開いたまま新しい内容に替わる
 - 止めるにはCtrl+C。公開は前と同じく、`build.py`でページを作ってから`publish.sh`を実行する
@@ -80,11 +80,32 @@ tasks:
     effort: quick   # effortsのid
 ```
 
+## 節目の後でよい作業を分ける
+
+締切などの節目の後に回せる作業は、`after`で示す。ボードの検討中とToDoの列では、`after`の無い作業の下に、節目の`after_label`の線を挟んで並ぶ。
+
+```yaml
+milestones:
+  - id: entry_close        # afterで指す名前
+    date: 2027-04-10
+    label: エントリー締切
+    after_label: 締切の後  # 線と印に出る短い言葉
+
+tasks:
+  - title: ...
+    after: entry_close     # この節目の後でよい
+```
+
+- 節目が複数あれば、節目の日付の順に分かれて並ぶ。それぞれの中は`order`の順
+- ToDoの列の作業中・要確認は分けない
+- 待ちの列とロードマップの並びは変わらない。`after`のあるタスクには、どこでも`after_label`の小さな印が付く
+- 並べ替えのページでは、カードは自分のいる側(線の上か、同じ線の下)の中でだけ動かせる。保存する`order`は、ボードに見える順と同じ1つの並び
+
 ## タスクのYAML
 
 例と各項目の説明: `example/tasks.yaml`
 
-知らない`group`・`status`・`when`・`effort`や、日付も`when`も無いタスク、`blocked_by`・`order`の無い題・輪になったつながり、`people`の画像が無い名前があると、ページを作らずに止まる。
+知らない`group`・`status`・`when`・`effort`や、日付も`when`も無いタスク、`blocked_by`・`order`の無い題・輪になったつながり、`people`の画像が無い名前、`milestones`に無い`after`・`after_label`の無い節目を指す`after`があると、ページを作らずに止まる。
 
 ## 注意
 

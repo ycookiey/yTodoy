@@ -155,10 +155,10 @@ def gantt(data: dict, ordered: list[dict], groups: dict[str, str]) -> str:
             f' data-owners="{esc(json.dumps(task["owner"], ensure_ascii=False))}">'
             f'<div class="g-label"><span class="st s-{task["status"]}" title="{STATUS[task["status"]]}"></span>'
             f'<span class="g-title">{esc(task["title"])}'
-            f'{BLOCKED_MARK if task.get("blocked_by") else ""}{tag}{faces}</span></div>'
+            f'{BLOCKED_MARK if task.get("blocked_by") else ""}{tag}{after_mark(task)}{faces}</span></div>'
             f'<div class="g-track"><span class="g-bar s-{task["status"]}{" tent" if tent else ""}"'
             f' style="left:{left}%;width:{width}%" title="{esc(span_text)}"></span>'
-            f'<span class="g-side-title" aria-hidden="true" style="left:{max(0.0, left)}%">{faces}{esc(task["title"])}</span>'
+            f'<span class="g-side-title" aria-hidden="true" style="left:{max(0.0, left)}%">{faces}{esc(task["title"])}{after_mark(task)}</span>'
             f'</div></div>'
             f'<div class="g-note" hidden><p><span class="st s-{task["status"]}">{STATUS[task["status"]]}</span>'
             f'<span class="g-span">{esc(span_text)}{"(案)" if tent else ""}</span>'
@@ -241,6 +241,17 @@ def check(data: dict) -> list[str]:
                 problems.append(f"effortsにid「{e['id']}」が2回ある")
             else:
                 effort_ids.append(e["id"])
+    stone_ids: list = []  # the milestones' ids
+    after_ids: list = []  # those with an after_label (tasks can wait until after them)
+    for s in data.get("milestones") or []:
+        if not isinstance(s, dict) or s.get("id") is None:
+            continue
+        if s["id"] in stone_ids:
+            problems.append(f"milestonesにid「{s['id']}」が2回ある")
+            continue
+        stone_ids.append(s["id"])
+        if s.get("after_label"):
+            after_ids.append(s["id"])
     for i, task in enumerate(data.get("tasks", []), 1):
         where = f"tasksの{i}番目({task.get('title', '?')})"
         for key in ("group", "title", "owner", "status"):
@@ -260,6 +271,11 @@ def check(data: dict) -> list[str]:
         effort = task.get("effort")
         if effort is not None and effort not in effort_ids:
             problems.append(f"{where}: effortの「{effort}」がeffortsに無い(effortsのidを書く)")
+        after = task.get("after")
+        if after is not None and after not in stone_ids:
+            problems.append(f"{where}: afterの「{after}」がmilestonesのidに無い(待てる先の節目のidを書く)")
+        elif after is not None and after not in after_ids:
+            problems.append(f"{where}: afterの節目「{after}」にafter_labelが無い(milestonesのその節目にafter_labelを書く)")
         blockers = task.get("blocked_by", [])
         if not isinstance(blockers, list):
             problems.append(f"{where}: blocked_byは配列にする")
@@ -403,6 +419,30 @@ TASK_STATUS: dict[str, str] = {}
 FOLLOWERS: dict[str, list[str]] = {}
 #: The YAML's `efforts`: each id's label (how long a task takes). Set by render().
 EFFORTS: dict[str, str] = {}
+#: The milestones a task can wait past (`after`): id -> {"label": the
+#: after_label, "of": the milestone's label, "part": 1, 2, ... by date}. Set by render().
+AFTER: dict[str, dict] = {}
+
+#: The statuses whose cards are split on the board: those with `after` below the
+#: rest, in a part of their own per milestone. 作業中 and 要確認 (on top of the
+#: ToDo column) are already being done, so they are not split.
+AFTER_SPLIT = ("consider", "todo")
+
+
+def after_part(task: dict) -> int:
+    """The task's part on the board: 0 for the tasks needed first, else the
+    place (by date) of the milestone it can wait past."""
+    if task["status"] in AFTER_SPLIT and task.get("after"):
+        return AFTER[task["after"]]["part"]
+    return 0
+
+
+def after_mark(task: dict) -> str:
+    """The small mark of a task that can wait until after a milestone."""
+    if not task.get("after"):
+        return ""
+    a = AFTER[task["after"]]
+    return f'<span class="after-mark" title="{esc(a["of"])}の後でよい">{esc(a["label"])}</span>'
 
 
 def link_line(titles: list[str], prefix: str, label: str, cls: str) -> str:
@@ -454,6 +494,8 @@ def card(task: dict, periods: dict[str, dict], group: str = "", sortable: bool =
         when = periods[task["when"]]["label"]
         end = periods[task["when"]]["end"]
     meta.append(f'<span class="when" data-end="{end.isoformat()}">{esc(when)}</span>')
+    if task.get("after"):
+        meta.append(after_mark(task))
     if group:
         meta.append(f'<span class="grp">{esc(group)}</span>')
     if task.get("effort"):
@@ -506,8 +548,21 @@ def columns(cols: list[tuple[str, str, list[dict]]], periods: dict[str, dict], g
                 )
         rest = [t for t in items if t["status"] not in ("doing", "check") or key in ("doing", "check")]
         if ranked_col:
-            if rest:
-                blocks.append(f'<div class="area"{sort_attr}>{cards_of(rest)}</div>')
+            # The tasks needed first, then each part of tasks that can wait past a milestone
+            # under a line with the milestone's after_label. Each part is a run of its own:
+            # a card is reordered within its part.
+            parts: dict[int, list[dict]] = {}
+            for t in rest:
+                parts.setdefault(after_part(t), []).append(t)
+            for part, mine in sorted(parts.items(), key=lambda p: p[0]):
+                if part == 0:
+                    blocks.append(f'<div class="area"{sort_attr}>{cards_of(mine)}</div>')
+                else:
+                    label = AFTER[mine[0]["after"]]["label"]
+                    blocks.append(
+                        f'<div class="area area-after"{sort_attr}>'
+                        f'<p class="after-line"><span>{esc(label)}</span></p>{cards_of(mine)}</div>'
+                    )
         else:
             # The cards under their group's name, said once per run of the group.
             run: list[dict] = []
@@ -540,9 +595,16 @@ def render(data: dict, serve: dict | None = None) -> str:
     ordered = sorted(tasks, key=lambda t: (group_order.index(t["group"]), span_of(t, periods)[1]))
     by_rank = ranked(data, ordered)
     # Filled afresh each time: --serve renders the page again on each change.
-    for table in (TASK_INDEX, TASK_STATUS, FOLLOWERS, EFFORTS):
+    for table in (TASK_INDEX, TASK_STATUS, FOLLOWERS, EFFORTS, AFTER):
         table.clear()
     EFFORTS.update({e["id"]: e["label"] for e in data.get("efforts") or []})
+    waits = [s for s in data.get("milestones") or [] if s.get("id") is not None and s.get("after_label")]
+    for part, s in enumerate(sorted(waits, key=lambda s: as_date(s["date"])), 1):
+        AFTER[s["id"]] = {"label": s["after_label"], "of": s["label"], "part": part}
+    # The board's order: the tasks that can wait past a milestone after the rest (by the
+    # milestone's date), each part in the order of `order`. The reorder page saves this
+    # same sequence, so the YAML's order reads as the board does.
+    shown = sorted(by_rank, key=after_part)
     TASK_INDEX.update({t["title"]: i for i, t in enumerate(tasks)})
     TASK_STATUS.update({t["title"]: t["status"] for t in tasks})
     for t in tasks:
@@ -576,7 +638,7 @@ def render(data: dict, serve: dict | None = None) -> str:
 
     # ボードの列はBOARD_COLUMNSの順。検討中とToDoはorderの順、待ちは区分ごと。
     board_cols = [
-        (key, STATUS[key], [t for t in (by_rank if key in RANKED_COLUMNS else ordered) if t["status"] in statuses])
+        (key, STATUS[key], [t for t in (shown if key in RANKED_COLUMNS else ordered) if t["status"] in statuses])
         for key, statuses in BOARD_COLUMNS
     ]
     serve_state, serve_head, serve_body = "", "", ""
@@ -585,15 +647,19 @@ def render(data: dict, serve: dict | None = None) -> str:
         state = {
             "version": serve["version"],
             "titles": [t["title"] for t in tasks],
-            "sequence": [TASK_INDEX[t["title"]] for t in by_rank],
+            "sequence": [TASK_INDEX[t["title"]] for t in shown],
         }
         state_json = json.dumps(state, ensure_ascii=False).replace("</", "<\\/")
         serve_state = f'<script id="serve-state" type="application/json">{state_json}</script>'
         serve_head, serve_body = SERVE_CSS, SERVE_JS
+        # Said only where the board has such a line (the page is otherwise as before).
+        lines = list(dict.fromkeys(AFTER[t["after"]]["label"] for t in shown if after_part(t)))
+        split_note = "・".join(f"「{esc(x)}」" for x in lines) + "の線をまたいでは動かせません。" if lines else ""
         board_note = (
             "検討中とToDoのカードは、上下にドラッグするか、カードを選んでAlt+↑・Alt+↓を押すと並べ替わります。"
             "並べ替えた順はYAMLのorderに保存します。"
-            '<span class="saved" role="status" aria-live="polite" hidden></span>'
+            + split_note
+            + '<span class="saved" role="status" aria-live="polite" hidden></span>'
             '<span class="sr-only" aria-live="polite" data-moved></span>'
         )
 
@@ -620,7 +686,8 @@ def render(data: dict, serve: dict | None = None) -> str:
         "{{ROADMAP}}": gantt(data, ordered, groups),
         "{{BOARD_NOTE}}": board_note,
         "{{SERVE_STATE}}": serve_state,
-        "{{SERVE_HEAD}}": serve_head,
+        # The marks' style only where a task has `after`, so a YAML without it makes the same page as before.
+        "{{SERVE_HEAD}}": (AFTER_CSS if any(t.get("after") for t in tasks) else "") + serve_head,
         "{{SERVE_BODY}}": serve_body,
     }.items():
         page = page.replace(key, value)
@@ -1061,6 +1128,18 @@ boot();
 </html>
 """
 
+
+#: The style of the marks of tasks that can wait until after a milestone (`after`); only
+#: in a page with such tasks.
+AFTER_CSS = """<style>
+/* The mark on the card and the roadmap's row: the milestone's after_label in a small dashed box.
+   On the board, a line with the after_label above the cards of the tasks that can wait. */
+.after-mark { display: inline-block; align-self: center; padding: 0 5px; border: 1px dashed currentColor; border-radius: 4px; font-size: 11px; line-height: 1.5; color: var(--muted); white-space: nowrap; }
+.g-title .after-mark { margin-left: 6px; }
+.g-side-title .after-mark { margin-left: 4px; }
+.after-line { margin: 4px 0 0; display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: .04em; }
+.after-line::after { content: ""; flex: 1; border-top: 1px solid color-mix(in srgb, var(--muted) 45%, transparent); }
+</style>"""
 
 #: The reorder page's additions (--serve only; the published page has none).
 SERVE_CSS = """<style>
