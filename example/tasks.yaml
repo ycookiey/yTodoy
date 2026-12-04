@@ -7,6 +7,7 @@
 # - page.heading: 見出し。page.brand: 見出しの上の小さな名前。page.until: 「〜まであとN日」の〜
 # - page.title: ブラウザのタブに出す題。無ければbrandとheadingを空白でつなぐ
 # - page.brand_font: brandの字体。Google Fontsのフォントの名前で書く
+# - page.effort_name: effortが何の量かの名前。ボードの上の棒の説明の頭と、棒の読み上げに出る。無ければ「かかる時間」
 # - source: タスクの出典。カードや行を押して説明を開いたときに出る
 # - milestones: 節目の日付。ページの上とロードマップの縦線に出る
 # - periods: 時期(id・label・start・end)。日付の無いタスクの帯と、ボードの時期の名前になる

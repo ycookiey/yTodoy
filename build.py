@@ -419,6 +419,9 @@ TASK_STATUS: dict[str, str] = {}
 FOLLOWERS: dict[str, list[str]] = {}
 #: The YAML's `efforts`: each id's label (how long a task takes). Set by render().
 EFFORTS: dict[str, str] = {}
+#: What the efforts measure, shown before the legend and in each card's read-out name
+#: (`page.effort_name`). Set by render().
+EFFORT_NAME: list[str] = ["かかる時間"]
 #: The milestones a task can wait past (`after`): id -> {"label": the
 #: after_label, "of": the milestone's label, "part": 1, 2, ... by date}. Set by render().
 AFTER: dict[str, dict] = {}
@@ -471,7 +474,7 @@ def effort_span(task: dict, cls: str) -> str:
     """How long the task takes, as bars of rising height: one bar per entry of
     `efforts`, filled up to this task's effort (light to heavy). The label is only
     the name read out and shown on hover, so the meta line stays short."""
-    name = esc(f"作業の重さ: {EFFORTS[task['effort']]}")
+    name = esc(f"{EFFORT_NAME[0]}: {EFFORTS[task['effort']]}")
     return f'<span class="{cls} effort" role="img" aria-label="{name}" title="{name}">{effort_bars(task["effort"])}</span>'
 
 
@@ -489,7 +492,8 @@ def effort_legend(tasks: list) -> str:
         return ""
     items = "".join(f'<span><span class="effort" aria-hidden="true">{effort_bars(e)}</span>{esc(label)}</span>'
                     for e, label in EFFORTS.items())
-    return f'<p class="effort-legend" aria-label="作業の重さ">{items}</p>'
+    # The name first, so the labels read as what they measure ("1時間以内" alone says nothing).
+    return f'<p class="effort-legend"><b>{esc(EFFORT_NAME[0])}</b>{items}</p>'
 
 
 #: On a card of the reorder page (--serve): says the card can be dragged.
@@ -619,6 +623,7 @@ def render(data: dict, serve: dict | None = None) -> str:
     for table in (TASK_INDEX, TASK_STATUS, FOLLOWERS, EFFORTS, AFTER):
         table.clear()
     EFFORTS.update({e["id"]: e["label"] for e in data.get("efforts") or []})
+    EFFORT_NAME[0] = data.get("page", {}).get("effort_name", "かかる時間")
     waits = [s for s in data.get("milestones") or [] if s.get("id") is not None and s.get("after_label")]
     for part, s in enumerate(sorted(waits, key=lambda s: as_date(s["date"])), 1):
         AFTER[s["id"]] = {"label": s["after_label"], "of": s["label"], "part": part}
@@ -675,7 +680,7 @@ def render(data: dict, serve: dict | None = None) -> str:
         serve_head, serve_body = SERVE_CSS, SERVE_JS
         # Said only where the board has such a line (the page is otherwise as before).
         lines = list(dict.fromkeys(AFTER[t["after"]]["label"] for t in shown if after_part(t)))
-        split_note = "・".join(f"「{esc(x)}」" for x in lines) + "の線はまたげない。" if lines else ""
+        split_note = "・".join(f"「{esc(x)}」" for x in lines) + "の線を越えては動かせない。" if lines else ""
         board_note = (
             "ドラッグかAlt+↑↓で並べ替え。"
             + split_note
@@ -1164,6 +1169,7 @@ EFFORT_CSS = """<style>
 /* The legend sits right after the view switch; the owners stay at the right end. */
 .effort-legend { margin: 0 auto 0 4px; display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
 .effort-legend > span { display: inline-flex; align-items: center; gap: 5px; }
+.effort-legend b { font-weight: 500; }
 </style>"""
 
 AFTER_CSS = """<style>
