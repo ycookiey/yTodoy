@@ -468,8 +468,14 @@ def blocked_line(task: dict, prefix: str) -> str:
 
 
 def effort_span(task: dict, cls: str) -> str:
-    """How long the task takes (its effort's label), quiet like the group's name."""
-    return f'<span class="{cls}" title="作業の重さ">{esc(EFFORTS[task["effort"]])}</span>'
+    """How long the task takes, as bars of rising height: one bar per entry of
+    `efforts`, filled up to this task's effort (light to heavy). The label is only
+    the name read out and shown on hover, so the meta line stays short."""
+    ids = list(EFFORTS)
+    level = ids.index(task["effort"]) + 1
+    bars = "".join(f'<i{" class=on" if i < level else ""}></i>' for i in range(len(ids)))
+    name = esc(f"作業の重さ: {EFFORTS[task['effort']]}")
+    return f'<span class="{cls} effort" role="img" aria-label="{name}" title="{name}">{bars}</span>'
 
 
 #: On a card of the reorder page (--serve): says the card can be dragged.
@@ -494,12 +500,13 @@ def card(task: dict, periods: dict[str, dict], group: str = "", sortable: bool =
         when = periods[task["when"]]["label"]
         end = periods[task["when"]]["end"]
     meta.append(f'<span class="when" data-end="{end.isoformat()}">{esc(when)}</span>')
+    if task.get("effort"):
+        # Next to the date, apart from the group's name: both say when and how long.
+        meta.append(effort_span(task, "c-effort"))
     if task.get("after"):
         meta.append(after_mark(task))
     if group:
         meta.append(f'<span class="grp">{esc(group)}</span>')
-    if task.get("effort"):
-        meta.append(effort_span(task, "effort"))
     if task.get("source"):
         meta.append(f'<span class="src">{esc(task["source"])}</span>')
     note = f'<p class="note">{note_html(text)}</p>' if text else ""
@@ -687,7 +694,8 @@ def render(data: dict, serve: dict | None = None) -> str:
         "{{BOARD_NOTE}}": board_note,
         "{{SERVE_STATE}}": serve_state,
         # The marks' style only where a task has `after`, so a YAML without it makes the same page as before.
-        "{{SERVE_HEAD}}": (AFTER_CSS if any(t.get("after") for t in tasks) else "") + serve_head,
+        "{{SERVE_HEAD}}": (AFTER_CSS if any(t.get("after") for t in tasks) else "")
+        + (EFFORT_CSS if any(t.get("effort") for t in tasks) else "") + serve_head,
         "{{SERVE_BODY}}": serve_body,
     }.items():
         page = page.replace(key, value)
@@ -1131,6 +1139,16 @@ boot();
 
 #: The style of the marks of tasks that can wait until after a milestone (`after`); only
 #: in a page with such tasks.
+EFFORT_CSS = """<style>
+/* The effort: bars of rising height, the filled ones in the text color. The empty ones
+   are mixed from the text color too, so they stay visible on the tinted 作業中/要確認 cards. */
+.effort { display: inline-flex; align-self: center; align-items: flex-end; gap: 2px; height: 11px; }
+.effort i { width: 4px; border-radius: 1px; background: color-mix(in srgb, currentColor 30%, transparent); }
+.effort i:nth-child(1) { height: 5px; } .effort i:nth-child(2) { height: 8px; } .effort i:nth-child(n+3) { height: 11px; }
+.effort i.on { background: currentColor; }
+.g-note .effort { margin-right: 10px; vertical-align: -1px; }
+</style>"""
+
 AFTER_CSS = """<style>
 /* The mark on the card and the roadmap's row: the milestone's after_label in a small dashed box.
    On the board, a line with the after_label above the cards of the tasks that can wait. */
