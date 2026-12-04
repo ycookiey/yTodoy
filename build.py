@@ -471,11 +471,25 @@ def effort_span(task: dict, cls: str) -> str:
     """How long the task takes, as bars of rising height: one bar per entry of
     `efforts`, filled up to this task's effort (light to heavy). The label is only
     the name read out and shown on hover, so the meta line stays short."""
-    ids = list(EFFORTS)
-    level = ids.index(task["effort"]) + 1
-    bars = "".join(f'<i{" class=on" if i < level else ""}></i>' for i in range(len(ids)))
     name = esc(f"作業の重さ: {EFFORTS[task['effort']]}")
-    return f'<span class="{cls} effort" role="img" aria-label="{name}" title="{name}">{bars}</span>'
+    return f'<span class="{cls} effort" role="img" aria-label="{name}" title="{name}">{effort_bars(task["effort"])}</span>'
+
+
+def effort_bars(effort: str) -> str:
+    """The bars of one effort: one per entry of `efforts`, filled up to this one."""
+    ids = list(EFFORTS)
+    level = ids.index(effort) + 1
+    return "".join(f'<i{" class=on" if i < level else ""}></i>' for i in range(len(ids)))
+
+
+def effort_legend(tasks: list) -> str:
+    """Next to the view switch: each effort's bars and label, so the cards' bars
+    can be read. Empty when no task has an effort (the page is as before)."""
+    if not any(t.get("effort") for t in tasks):
+        return ""
+    items = "".join(f'<span><span class="effort" aria-hidden="true">{effort_bars(e)}</span>{esc(label)}</span>'
+                    for e, label in EFFORTS.items())
+    return f'<p class="effort-legend" aria-label="作業の重さ">{items}</p>'
 
 
 #: On a card of the reorder page (--serve): says the card can be dragged.
@@ -661,10 +675,9 @@ def render(data: dict, serve: dict | None = None) -> str:
         serve_head, serve_body = SERVE_CSS, SERVE_JS
         # Said only where the board has such a line (the page is otherwise as before).
         lines = list(dict.fromkeys(AFTER[t["after"]]["label"] for t in shown if after_part(t)))
-        split_note = "・".join(f"「{esc(x)}」" for x in lines) + "の線をまたいでは動かせません。" if lines else ""
+        split_note = "・".join(f"「{esc(x)}」" for x in lines) + "の線はまたげない。" if lines else ""
         board_note = (
-            "検討中とToDoのカードは、上下にドラッグするか、カードを選んでAlt+↑・Alt+↓を押すと並べ替わります。"
-            "並べ替えた順はYAMLのorderに保存します。"
+            "ドラッグかAlt+↑↓で並べ替え。"
             + split_note
             + '<span class="saved" role="status" aria-live="polite" hidden></span>'
             '<span class="sr-only" aria-live="polite" data-moved></span>'
@@ -692,6 +705,7 @@ def render(data: dict, serve: dict | None = None) -> str:
         "{{BOARD}}": columns(board_cols, periods_of(data), groups, sortable=serve is not None),
         "{{ROADMAP}}": gantt(data, ordered, groups),
         "{{BOARD_NOTE}}": board_note,
+        "{{EFFORT_LEGEND}}": effort_legend(tasks),
         "{{SERVE_STATE}}": serve_state,
         # The marks' style only where a task has `after`, so a YAML without it makes the same page as before.
         "{{SERVE_HEAD}}": (AFTER_CSS if any(t.get("after") for t in tasks) else "")
@@ -931,7 +945,7 @@ main, main > div { min-width: 0; }
     <div class="views" role="group" aria-label="表示">
       <button type="button" data-view="board" aria-pressed="true">ボード</button>
       <button type="button" data-view="roadmap" aria-pressed="false">ロードマップ</button>
-    </div>
+    </div>{{EFFORT_LEGEND}}
     <div class="owners" role="group" aria-label="担当で絞り込む">{{OWNER_BUTTONS}}</div>
   </div>
 
@@ -1147,6 +1161,9 @@ EFFORT_CSS = """<style>
 .effort i:nth-child(1) { height: 5px; } .effort i:nth-child(2) { height: 8px; } .effort i:nth-child(n+3) { height: 11px; }
 .effort i.on { background: currentColor; }
 .g-note .effort { margin-right: 10px; vertical-align: -1px; }
+/* The legend sits right after the view switch; the owners stay at the right end. */
+.effort-legend { margin: 0 auto 0 4px; display: flex; gap: 14px; font-size: 12px; color: var(--muted); }
+.effort-legend > span { display: inline-flex; align-items: center; gap: 5px; }
 </style>"""
 
 AFTER_CSS = """<style>
