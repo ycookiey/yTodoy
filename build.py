@@ -895,6 +895,9 @@ main, main > div { min-width: 0; }
 .links path { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linejoin: round; }
 .links.focus path { opacity: .15; }
 .links.focus path.hot { opacity: 1; stroke: var(--accent); stroke-width: 2; }
+.g-row.linked { background: color-mix(in srgb, var(--accent) 5%, transparent); }
+.g-row.linked .g-label { background: transparent; }
+.g-row.linked .g-bar { box-shadow: 0 0 0 2px var(--accent); }
 .links path.late { stroke: var(--late); }
 .g-bar { z-index: 1; }
 .g-label { z-index: 2; }
@@ -1119,7 +1122,15 @@ function boot() {
     let hot = null;
     const mark = () => {
       svg.classList.toggle("focus", hot !== null && svg.querySelector(`[data-from="${hot}"], [data-to="${hot}"]`) !== null);
-      svg.querySelectorAll("path").forEach(p => p.classList.toggle("hot", p.dataset.from === hot || p.dataset.to === hot));
+      const linked = new Set();
+      svg.querySelectorAll("path").forEach(p => {
+        const on = p.dataset.from === hot || p.dataset.to === hot;
+        p.classList.toggle("hot", on);
+        if (on) linked.add(p.dataset.from === hot ? p.dataset.to : p.dataset.from);
+      });
+      // The rows at the other ends of those arrows stand out too.
+      document.querySelectorAll(".g-row.linked").forEach(r => r.classList.remove("linked"));
+      linked.forEach(id => document.getElementById(id)?.classList.add("linked"));
     };
     document.querySelectorAll(".g-row").forEach(r => {
       const on = () => { hot = r.id; mark(); };
