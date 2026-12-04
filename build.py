@@ -413,6 +413,9 @@ EFFORTS: dict[str, str] = {}
 #: What the efforts measure, shown before the legend and in each card's read-out name
 #: (`page.effort_name`). Set by render().
 EFFORT_NAME: list[str] = ["かかる時間"]
+#: Whether the YAML has `order` (the 検討中 and ToDo columns are then in order of
+#: priority, and their headings say so). Set by render().
+HAS_ORDER: list[bool] = [False]
 #: The milestones a task can wait past (`after`): id -> {"label": the
 #: after_label, "of": the milestone's label, "part": 1, 2, ... by date}. Set by render().
 AFTER: dict[str, dict] = {}
@@ -604,7 +607,8 @@ def columns(cols: list[tuple[str, str, list[dict]]], periods: dict[str, dict], g
         cards = "".join(blocks)
         out.append(
             f'<section class="col col-{key}"><h2><span class="st s-{key}" aria-hidden="true"></span><span class="t">{esc(title)}</span>'
-            f'<span class="n" data-count>{len(items)}</span></h2>'
+            f'<span class="n" data-count>{len(items)}</span>'
+            f'{"<span class=order-hint>優先度順</span>" if HAS_ORDER[0] and key in RANKED_COLUMNS else ""}</h2>'
             f'<div class="cards">{cards}</div><p class="none" hidden>なし</p></section>'
         )
     return "".join(out)
@@ -626,6 +630,7 @@ def render(data: dict, serve: dict | None = None) -> str:
         table.clear()
     EFFORTS.update({e["id"]: e["label"] for e in data.get("efforts") or []})
     EFFORT_NAME[0] = data.get("page", {}).get("effort_name", "かかる時間")
+    HAS_ORDER[0] = bool(data.get("order"))
     waits = [s for s in data.get("milestones") or [] if s.get("id") is not None and s.get("after_label")]
     for part, s in enumerate(sorted(waits, key=lambda s: as_date(s["date"])), 1):
         AFTER[s["id"]] = {"label": s["after_label"], "of": s["label"], "part": part}
@@ -797,6 +802,7 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--accent); ou
 .card[data-status="check"] { background: color-mix(in srgb, var(--s-check) 12%, var(--surface)); }
 .col { display: grid; gap: 10px; min-width: 0; background: var(--lane); border-radius: 10px; }
 .col h2 { margin: 0; font-size: 15px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding-bottom: 8px; border-bottom: 2px solid var(--accent); }
+.order-hint { margin-left: auto; font-size: 12px; font-weight: 400; color: var(--muted); }
 .col h2 .sub { flex-basis: 100%; font-size: 12px; font-weight: 400; color: var(--muted); display: flex; gap: 8px; }
 .cards { display: grid; gap: 14px; }
 .area { display: grid; gap: 6px; }
