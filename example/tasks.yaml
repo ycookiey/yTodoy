@@ -13,7 +13,8 @@
 # - groups: タスクの区分(id・title)
 # - tasks: group・title・owner(名前の配列)・status・note
 # - status: consider 検討中 / waiting 待ち /
-#   todo 未着手 / check 要確認 / doing 作業中
+#   todo ToDo / check 要確認 / doing 作業中。ボードの列は検討中・待ち・ToDoの3つで、
+#   作業中と要確認はToDoの列の一番上に、それぞれの見出しと状態の色の地で並ぶ
 # - 日付: startとend、またはwhen(periodsのid)。日付が案なら、
 #   dates_tentative(whenだけならwhen_tentative)をtrueにすると、点線の帯と「案」の印になる
 # - milestones[].tentative: trueにすると、ページの上の節目の日付に「案」の印が付く

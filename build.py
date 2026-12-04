@@ -24,7 +24,7 @@ WEEKDAYS = "月火水木金土日"
 STATUS = {
     "consider": "検討中",
     "waiting": "待ち",
-    "todo": "未着手",
+    "todo": "ToDo",
     "check": "要確認",
     "doing": "作業中",
 }
@@ -392,7 +392,7 @@ def card(task: dict, periods: dict[str, dict]) -> str:
         meta.append(f'<span class="src">{esc(task["source"])}</span>')
     note = f'<p class="note">{note_html(text)}</p>' if text else ""
     return (
-        f'<article class="card" id="c-{TASK_INDEX[task["title"]]}" tabindex="0" role="button" aria-expanded="false"'
+        f'<article class="card" id="c-{TASK_INDEX[task["title"]]}" data-status="{task["status"]}" tabindex="0" role="button" aria-expanded="false"'
         f' data-owners="{esc(json.dumps(task["owner"], ensure_ascii=False))}">'
         f'<div class="card-head"><h3>{esc(task["title"])}<span class="more" aria-hidden="true">›</span></h3>'
         f'{copy_button(task["title"])}</div>'
@@ -400,15 +400,30 @@ def card(task: dict, periods: dict[str, dict]) -> str:
     )
 
 
+#: The board's columns: (column key, the statuses in it). Work in progress and work to check
+#: are few at a time, so they share the ToDo column, on top under their own heading, instead
+#: of columns that are mostly empty.
+BOARD_COLUMNS = [("consider", ["consider"]), ("waiting", ["waiting"]), ("todo", ["doing", "check", "todo"])]
+
+
 def columns(cols: list[tuple[str, str, list[dict]]], periods: dict[str, dict], groups: dict[str, str]) -> str:
     out = []
     for key, title, items in cols:
-        # The cards under their group's name, said once per run of the group.
         blocks: list[str] = []
+        # In-progress and to-check work first, each under its status as the heading.
+        for status in ("doing", "check"):
+            mine = [t for t in items if t["status"] == status and key != status]
+            if mine:
+                blocks.append(
+                    f'<div class="area area-{status}"><h3 class="area-name">{STATUS[status]}</h3>'
+                    f'{"".join(card(x, periods) for x in mine)}</div>'
+                )
+        rest = [t for t in items if t["status"] not in ("doing", "check") or key in ("doing", "check")]
+        # The cards under their group's name, said once per run of the group.
         run: list[dict] = []
-        for i, t in enumerate(items):
+        for i, t in enumerate(rest):
             run.append(t)
-            if i + 1 == len(items) or items[i + 1]["group"] != t["group"]:
+            if i + 1 == len(rest) or rest[i + 1]["group"] != t["group"]:
                 blocks.append(
                     f'<div class="area"><h3 class="area-name">{esc(groups[t["group"]])}</h3>'
                     f'{"".join(card(x, periods) for x in run)}</div>'
@@ -463,7 +478,7 @@ def render(data: dict) -> str:
         )
 
     # ボードの列は状態ごとに1列で、並びはSTATUSの順。
-    board_cols = [(key, label, [t for t in ordered if t["status"] == key]) for key, label in STATUS.items()]
+    board_cols = [(key, STATUS[key], [t for t in ordered if t["status"] in statuses]) for key, statuses in BOARD_COLUMNS]
 
     conf = data.get("page", {})
     heading = conf.get("heading", "残りの作業")
@@ -550,7 +565,14 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--accent); ou
 .n { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; font-weight: 400; }
 .note-tent { margin: 0; font-size: 12px; color: var(--muted); }
 
-.board { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.board { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: start; }
+/* Work in progress (and to check) on top of the ToDo column: the heading in the status's
+   colour, and the card tinted with it (if it looks heavy with many cards, a ring in the
+   colour instead: box-shadow: 0 0 0 2px var(--s-doing)). */
+.area-doing .area-name { color: var(--s-doing); }
+.area-check .area-name { color: var(--s-check); }
+.card[data-status="doing"] { background: color-mix(in srgb, var(--s-doing) 12%, var(--surface)); }
+.card[data-status="check"] { background: color-mix(in srgb, var(--s-check) 12%, var(--surface)); }
 .col { display: grid; gap: 10px; min-width: 0; background: var(--lane); border-radius: 10px; }
 .col h2 { margin: 0; font-size: 15px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; padding-bottom: 8px; border-bottom: 2px solid var(--accent); }
 .col h2 .sub { flex-basis: 100%; font-size: 12px; font-weight: 400; color: var(--muted); display: flex; gap: 8px; }
