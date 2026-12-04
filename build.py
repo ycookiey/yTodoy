@@ -1413,8 +1413,12 @@ def serve(src: Path, port: int) -> int:
                     return self.send_json({"error": str(e)}, 500)
                 if out != raw:
                     tmp = src.with_name(src.name + ".ytodoy-tmp")
-                    tmp.write_bytes(out)
-                    os.replace(tmp, src)
+                    try:
+                        tmp.write_bytes(out)
+                        os.replace(tmp, src)
+                    except OSError as e:
+                        tmp.unlink(missing_ok=True)
+                        return self.send_json({"error": f"YAMLに書き込めない: {e}"}, 500)
                     print(f"orderを保存した({dt.datetime.now():%H:%M:%S})", flush=True)
             self.send_json({"version": file_version(out)})
 
