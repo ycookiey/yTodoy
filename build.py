@@ -891,6 +891,8 @@ main, main > div { min-width: 0; }
    group's name by the title; no lines in the title column. */
 .links { position: absolute; top: 0; left: 0; pointer-events: none; overflow: visible; z-index: 0; }
 .links path { fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linejoin: round; }
+.links.focus path { opacity: .15; }
+.links.focus path.hot { opacity: 1; stroke: var(--accent); stroke-width: 2; }
 .links path.late { stroke: var(--late); }
 .g-bar { z-index: 1; }
 .g-label { z-index: 2; }
@@ -1103,11 +1105,27 @@ function boot() {
         const head = document.createElementNS(NS, "path");
         head.setAttribute("d", `M${x2 - 6} ${y2 - 4} L${x2 - 1} ${y2} L${x2 - 6} ${y2 + 4}`);
         if (late) { p.classList.add("late"); head.classList.add("late"); }
-        p.dataset.from = a.closest(".g-row").id;
-        p.dataset.to = b.closest(".g-row").id;
+        p.dataset.from = head.dataset.from = a.closest(".g-row").id;
+        p.dataset.to = head.dataset.to = b.closest(".g-row").id;
         svg.append(p, head);
       }
+      mark();
     };
+    // Pointing at a row (or moving the keyboard focus onto it) colors the arrows
+    // into and out of that row and fades the others, so its links can be followed.
+    let hot = null;
+    const mark = () => {
+      svg.classList.toggle("focus", hot !== null && svg.querySelector(`[data-from="${hot}"], [data-to="${hot}"]`) !== null);
+      svg.querySelectorAll("path").forEach(p => p.classList.toggle("hot", p.dataset.from === hot || p.dataset.to === hot));
+    };
+    document.querySelectorAll(".g-row").forEach(r => {
+      const on = () => { hot = r.id; mark(); };
+      const off = () => { if (hot === r.id) { hot = null; mark(); } };
+      r.addEventListener("mouseenter", on);
+      r.addEventListener("mouseleave", off);
+      r.addEventListener("focusin", on);
+      r.addEventListener("focusout", off);
+    });
     new ResizeObserver(draw).observe(inner);
     document.querySelectorAll(".views button, .owners button").forEach(b => b.addEventListener("click", () => requestAnimationFrame(draw)));
   }
