@@ -155,7 +155,7 @@ def gantt(data: dict, ordered: list[dict], groups: dict[str, str]) -> str:
             f' data-owners="{esc(json.dumps(task["owner"], ensure_ascii=False))}">'
             f'<div class="g-label"><span class="st s-{task["status"]}" title="{STATUS[task["status"]]}"></span>'
             f'<span class="g-title">{esc(task["title"])}'
-            f'{BLOCKED_MARK if task.get("blocked_by") else ""}{tag}{after_mark(task)}{faces}</span></div>'
+            f'{wait_mark(task)}{tag}{after_mark(task)}{faces}</span></div>'
             f'<div class="g-track"><span class="g-bar s-{task["status"]}{" tent" if tent else ""}"'
             f' style="left:{left}%;width:{width}%" title="{esc(span_text)}"></span>'
             f'<span class="g-side-title" aria-hidden="true" style="left:{max(0.0, left)}%">{faces}{esc(task["title"])}{after_mark(task)}</span>'
@@ -402,15 +402,6 @@ def copy_button(title: str) -> str:
     )
 
 
-#: On a roadmap row's title: the task waits on another (said in full,
-#: with links, in the row's opened note).
-BLOCKED_MARK = (
-    '<svg class="g-blocked" viewBox="0 0 16 16" role="img" aria-label="先行タスクがある">'
-    '<title>先行タスクがある</title><path d="M6.5 9.5l3-3M7 4.5l1.2-1.2a2.5 2.5 0 0 1 3.5 3.5L10.5 8'
-    'M9 11.5l-1.2 1.2a2.5 2.5 0 0 1-3.5-3.5L5.5 8" fill="none" stroke="currentColor" stroke-width="1.5"'
-    ' stroke-linecap="round"/></svg>'
-)
-
 #: Each task's place on the page (its index in the YAML), for the links
 #: from a blocked task to the tasks it waits on. Set by render().
 TASK_INDEX: dict[str, int] = {}
@@ -438,6 +429,14 @@ def after_part(task: dict) -> int:
     if task["status"] in AFTER_SPLIT and task.get("after"):
         return AFTER[task["after"]]["part"]
     return 0
+
+
+def wait_mark(task: dict) -> str:
+    """The small mark of a task whose 先行タスク are not done yet. A finished task is
+    deleted from the YAML (and from blocked_by), so any blocked_by left still waits."""
+    if not task.get("blocked_by"):
+        return ""
+    return '<span class="wait-mark" title="先に済ませる作業(先行タスク)が残っている">先行待ち</span>'
 
 
 def after_mark(task: dict) -> str:
@@ -521,6 +520,8 @@ def card(task: dict, periods: dict[str, dict], group: str = "", sortable: bool =
     if task.get("effort"):
         # Next to the date, apart from the group's name: both say when and how long.
         meta.append(effort_span(task, "c-effort"))
+    if task.get("blocked_by"):
+        meta.append(wait_mark(task))
     if task.get("after"):
         meta.append(after_mark(task))
     if group:
@@ -882,7 +883,9 @@ main, main > div { min-width: 0; }
 /* One-line buttons are cut, not widening the card. */
 .card { grid-template-columns: minmax(0, 1fr); }
 .g-note p.blocked { margin: 2px 0 8px; max-width: 520px; }
-.g-blocked { width: 13px; height: 13px; margin-left: 4px; vertical-align: -2px; color: var(--muted); }
+/* A task whose 先行タスク are not done: a small solid tag (the after mark is a dashed box). */
+.wait-mark { display: inline-block; align-self: center; padding: 0 5px; border-radius: 4px; font-size: 11px; line-height: 1.6; color: var(--fg); background: color-mix(in srgb, var(--muted) 18%, transparent); white-space: nowrap; }
+.g-title .wait-mark { margin-left: 6px; }
 
 /* Roadmap: the links between bars (drawn by the page), the owners and the
    group's name by the title; no lines in the title column. */
