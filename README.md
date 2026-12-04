@@ -62,11 +62,29 @@ python build.py <タスクのYAML> --serve
 
 タスクの題を変えたら、`order`の同じ題も書き換える。済んで消したタスクは、`order`からも消す。`order`にあってタスクに無い題があると、ページを作らずに止まる。
 
+## 作業の重さを出す
+
+すぐ済む作業を見つけやすくするため、タスクに重さを書ける。カードの日付と区分の名前の並びに、小さく出る。並びの順には関係しない。
+
+```yaml
+efforts:          # 重さの段。軽いものから順に書く
+  - id: quick
+    label: すぐ
+  - id: half
+    label: 半日
+  - id: days
+    label: 数日
+
+tasks:
+  - title: ...
+    effort: quick   # effortsのid
+```
+
 ## タスクのYAML
 
 例と各項目の説明: `example/tasks.yaml`
 
-知らない`group`・`status`・`when`や、日付も`when`も無いタスク、`blocked_by`・`order`の無い題・輪になったつながり、`people`の画像が無い名前があると、ページを作らずに止まる。
+知らない`group`・`status`・`when`・`effort`や、日付も`when`も無いタスク、`blocked_by`・`order`の無い題・輪になったつながり、`people`の画像が無い名前があると、ページを作らずに止まる。
 
 ## 注意
 

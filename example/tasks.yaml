@@ -31,6 +31,9 @@
 #   書いたタスクの後に、区分の順・終わりの日の順で並ぶ。待ちの列とロードマップは区分ごとのまま。
 #   手で書かず、python build.py <このYAML> --serve の並べ替えのページで、カードをドラッグして決める
 #   (orderの行だけを書き換える)。titleを変えたら、orderの同じ題も書き換える。無いtitleがあると止まる
+# - efforts: 作業の重さの段(id・label)。軽いものから順に書く。書かなくてよい
+# - effort: タスクの重さ(effortsのid)。カードの日付と区分の名前の並びに、labelが小さく出る。
+#   ロードマップでは、行を押して開いた説明に出る。並びの順には関係しない。無いidがあると止まる
 
 updated: 2027-03-01
 event: 2027-04-17T13:00:00+09:00
@@ -62,6 +65,14 @@ milestones:
   - date: 2027-04-17
     label: 当日(13:00)
 
+efforts:
+  - id: quick
+    label: すぐ
+  - id: half
+    label: 半日
+  - id: days
+    label: 数日
+
 order:
   - 懇親会を開くか
   - 申し込みのフォームの文を確かめる
@@ -80,6 +91,7 @@ tasks:
     title: 発表の枠の数
     owner: [主催]
     status: consider
+    effort: quick
     when: now
     note: |-
       発表を1人20分にするか30分にするか。
@@ -90,6 +102,7 @@ tasks:
     title: 懇親会を開くか
     owner: [主催, 運営]
     status: consider
+    effort: quick
     start: 2027-03-01
     end: 2027-03-14
     dates_tentative: true
@@ -110,6 +123,7 @@ tasks:
     owner: [運営]
     status: todo
     when: april
+    effort: quick
     when_tentative: true
     note: プロジェクターとマイクの数を確かめる。
 
@@ -117,6 +131,7 @@ tasks:
     title: 告知のページを作る
     owner: [運営]
     status: doing
+    effort: days
     start: 2027-03-02
     end: 2027-03-19
     note: 申し込み開始の前日までに公開する。
@@ -125,6 +140,7 @@ tasks:
     title: 申し込みのフォームの文を確かめる
     owner: [主催]
     status: check
+    effort: half
     when: march
     note: |-
       文の案はできている。確かめてほしい点: 定員と締切の日付。

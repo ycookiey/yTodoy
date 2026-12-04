@@ -161,7 +161,8 @@ def gantt(data: dict, ordered: list[dict], groups: dict[str, str]) -> str:
             f'<span class="g-side-title" aria-hidden="true" style="left:{max(0.0, left)}%">{faces}{esc(task["title"])}</span>'
             f'</div></div>'
             f'<div class="g-note" hidden><p><span class="st s-{task["status"]}">{STATUS[task["status"]]}</span>'
-            f'<span class="g-span">{esc(span_text)}{"(案)" if tent else ""}</span>{src}'
+            f'<span class="g-span">{esc(span_text)}{"(案)" if tent else ""}</span>'
+            f'{effort_span(task, "g-span") if task.get("effort") else ""}{src}'
             # In the opened note, not the label: the label column is narrow on a phone.
             f'{copy_button(task["title"])}</p>'
             f'{blocked_line(task, "r")}'
@@ -228,6 +229,18 @@ def check(data: dict) -> list[str]:
     for key in ("updated", "event", "groups", "tasks"):
         if not data.get(key):
             problems.append(f"{key}が無い")
+    efforts = data.get("efforts")
+    effort_ids: list = []  # a list: an id written as a list or map must not break the check
+    if efforts is not None and not isinstance(efforts, list):
+        problems.append("effortsはid・labelの組の配列にする")
+    else:
+        for e in efforts or []:
+            if not (isinstance(e, dict) and e.get("id") and e.get("label")):
+                problems.append(f"effortsの{e!r}: id・labelが要る")
+            elif e["id"] in effort_ids:
+                problems.append(f"effortsにid「{e['id']}」が2回ある")
+            else:
+                effort_ids.append(e["id"])
     for i, task in enumerate(data.get("tasks", []), 1):
         where = f"tasksの{i}番目({task.get('title', '?')})"
         for key in ("group", "title", "owner", "status"):
@@ -244,6 +257,9 @@ def check(data: dict) -> list[str]:
             problems.append(f"{where}: periodsに無いwhen {task.get('when')!r}")
         if not isinstance(task.get("owner", []), list):
             problems.append(f"{where}: ownerは配列にする")
+        effort = task.get("effort")
+        if effort is not None and effort not in effort_ids:
+            problems.append(f"{where}: effortの「{effort}」がeffortsに無い(effortsのidを書く)")
         blockers = task.get("blocked_by", [])
         if not isinstance(blockers, list):
             problems.append(f"{where}: blocked_byは配列にする")
@@ -385,6 +401,8 @@ TASK_INDEX: dict[str, int] = {}
 TASK_STATUS: dict[str, str] = {}
 #: For each task, the tasks that list it in their `blocked_by`. Set by render().
 FOLLOWERS: dict[str, list[str]] = {}
+#: The YAML's `efforts`: each id's label (how long a task takes). Set by render().
+EFFORTS: dict[str, str] = {}
 
 
 def link_line(titles: list[str], prefix: str, label: str, cls: str) -> str:
@@ -407,6 +425,11 @@ def blocked_line(task: dict, prefix: str) -> str:
     (shown when opened)."""
     return (link_line(task.get("blocked_by") or [], prefix, "先行タスク", "before")
             + link_line(FOLLOWERS.get(task["title"], []), prefix, "後続タスク", "after"))
+
+
+def effort_span(task: dict, cls: str) -> str:
+    """How long the task takes (its effort's label), quiet like the group's name."""
+    return f'<span class="{cls}" title="作業の重さ">{esc(EFFORTS[task["effort"]])}</span>'
 
 
 #: On a card of the reorder page (--serve): says the card can be dragged.
@@ -433,6 +456,8 @@ def card(task: dict, periods: dict[str, dict], group: str = "", sortable: bool =
     meta.append(f'<span class="when" data-end="{end.isoformat()}">{esc(when)}</span>')
     if group:
         meta.append(f'<span class="grp">{esc(group)}</span>')
+    if task.get("effort"):
+        meta.append(effort_span(task, "effort"))
     if task.get("source"):
         meta.append(f'<span class="src">{esc(task["source"])}</span>')
     note = f'<p class="note">{note_html(text)}</p>' if text else ""
@@ -515,8 +540,9 @@ def render(data: dict, serve: dict | None = None) -> str:
     ordered = sorted(tasks, key=lambda t: (group_order.index(t["group"]), span_of(t, periods)[1]))
     by_rank = ranked(data, ordered)
     # Filled afresh each time: --serve renders the page again on each change.
-    for table in (TASK_INDEX, TASK_STATUS, FOLLOWERS):
+    for table in (TASK_INDEX, TASK_STATUS, FOLLOWERS, EFFORTS):
         table.clear()
+    EFFORTS.update({e["id"]: e["label"] for e in data.get("efforts") or []})
     TASK_INDEX.update({t["title"]: i for i, t in enumerate(tasks)})
     TASK_STATUS.update({t["title"]: t["status"] for t in tasks})
     for t in tasks:
