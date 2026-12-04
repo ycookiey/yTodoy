@@ -712,6 +712,11 @@ def render(data: dict, serve: dict | None = None) -> str:
         "{{BOARD}}": columns(board_cols, periods_of(data), groups, sortable=serve is not None),
         "{{ROADMAP}}": gantt(data, ordered, groups),
         "{{BOARD_NOTE}}": board_note,
+        # The roadmap's dots and bars are colored by state: say which color is which,
+        # for the states the list uses, then what a pale bar and a press do.
+        "{{ROADMAP_NOTE}}": '<span class="state-legend">'
+        + "".join(f'<span class="st s-{k}">{v}</span>' for k, v in STATUS.items() if any(t["status"] == k for t in tasks))
+        + "</span>横棒が薄いのは、日付がまだ案の作業。行を押すと説明が出る。",
         "{{EFFORT_LEGEND}}": effort_legend(tasks),
         "{{SERVE_STATE}}": serve_state,
         # The marks' style only where a task has `after`, so a YAML without it makes the same page as before.
@@ -850,6 +855,8 @@ main, main > div { min-width: 0; }
 .g-label { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 2px; min-width: 0; position: sticky; left: 0; background: var(--bg); z-index: 1; }
 .g-row:hover .g-label { background: transparent; }
 .g-label .st::before { width: 8px; height: 8px; }
+.state-legend { display: inline-flex; flex-wrap: wrap; gap: 4px 14px; margin-right: 16px; }
+.state-legend .st { font-weight: 500; }
 .g-title { font-size: 13px; line-height: 1.45; }
 .g-note .copy { margin: -4px 0 0; }
 .g-track { position: relative; overflow: clip; }
@@ -966,7 +973,7 @@ main, main > div { min-width: 0; }
   </div>
 
   <p class="note-tent" data-for="board">{{BOARD_NOTE}}</p>
-  <p class="note-tent" data-for="roadmap" hidden>薄い帯は、日付がまだ案の作業です。行を押すと説明が開きます。</p>
+  <p class="note-tent" data-for="roadmap" hidden>{{ROADMAP_NOTE}}</p>
   <main>
     <div class="board" data-for="board">{{BOARD}}</div>
     <div data-for="roadmap" hidden>{{ROADMAP}}</div>
