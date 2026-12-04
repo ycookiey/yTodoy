@@ -436,7 +436,8 @@ def wait_mark(task: dict) -> str:
     deleted from the YAML (and from blocked_by), so any blocked_by left still waits."""
     if not task.get("blocked_by"):
         return ""
-    return '<span class="wait-mark" title="先に済ませる作業(先行タスク)が残っている">先行待ち</span>'
+    n = len(task["blocked_by"])
+    return f'<span class="wait-mark" title="先に済ませる作業(先行タスク)が{n}件残っている">先行待ち{n}</span>'
 
 
 def after_mark(task: dict) -> str:
@@ -869,8 +870,9 @@ main, main > div { min-width: 0; }
 /* The label above, each task as a button across the full width below it
    (status dot, the title on one line cut with …, › to say it can be pressed). */
 .blocked, .g-note p.blocked { margin: 2px 0 0; display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; font-size: 12px; line-height: 1.5; }
-.card .blocked.after { display: none; }
-.card.open .blocked.after { display: flex; }
+/* On a card, both lists show only when it is opened; the 先行待ち tag says how many wait. */
+.card .blocked { display: none; }
+.card.open .blocked { display: flex; }
 .blocked-tag { align-self: flex-start; padding: 0 6px; border-radius: 4px; background: var(--lane); color: var(--muted); font-weight: 700; }
 .jumps { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .jump { display: block; position: relative; padding: 2px 20px 2px 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
