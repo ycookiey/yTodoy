@@ -38,6 +38,17 @@ STATUS = {
     "doing": "作業中",
 }
 
+#: How a task ended, for the `ended:` list (shown folded under the board).
+ENDED = {
+    "done": "完了",
+    "skipped": "見送り",
+}
+#: The name of an ended task's `reason`, after its mark.
+ENDED_REASON = {
+    "done": "完了のメモ",
+    "skipped": "見送りの理由",
+}
+
 
 def periods_of(data: dict) -> dict[str, dict]:
     """日付の無いタスクの、ロードマップの帯の範囲と、ボードに出す時期の名前。"""
@@ -303,6 +314,19 @@ def check(data: dict) -> list[str]:
         if state.get(title) is None and loops(title):
             problems.append(f"blocked_byが輪になっている(「{title}」から)")
             break
+    ended = data.get("ended")
+    if ended is not None and not isinstance(ended, list):
+        problems.append("endedはtitle・result・dateの組の配列にする")
+    else:
+        for i, e in enumerate(ended or [], 1):
+            where = f"endedの{i}番目({e.get('title', '?') if isinstance(e, dict) else e!r})"
+            if not isinstance(e, dict) or not e.get("title"):
+                problems.append(f"{where}: titleが要る")
+                continue
+            if e.get("result") not in ENDED:
+                problems.append(f"{where}: resultは{'・'.join(ENDED)}のどれか")
+            if not as_date(e.get("date")):
+                problems.append(f"{where}: dateが要る(終わった日)")
     order = data.get("order")
     if order is not None and not isinstance(order, list):
         problems.append("orderは題の配列にする")
@@ -614,6 +638,47 @@ def columns(cols: list[tuple[str, str, list[dict]]], periods: dict[str, dict], g
     return "".join(out)
 
 
+def ended_list(data: dict) -> str:
+    """The tasks that ended (`ended:`), newest first, folded: each with how it
+    ended (完了・見送り), the day, the reason, and what it said while open
+    (its note as 補足, its group, owner and source) when kept."""
+    groups = {g["id"]: g["title"] for g in data.get("groups", [])}
+    rows = sorted(data.get("ended") or [], key=lambda e: as_date(e["date"]), reverse=True)
+
+    def kept(e: dict) -> str:
+        text = "".join(line.strip() for line in str(e.get("note", "")).splitlines())
+        return f'<p class="end-note"><span class="end-label">補足</span>{note_html(text)}</p>' if text else ""
+
+    def meta(e: dict) -> str:
+        parts = []
+        if isinstance(e.get("owner"), list) and e["owner"]:
+            parts.append(who(e["owner"]))
+        if e.get("group") in groups:
+            parts.append(f'<span class="grp">{esc(groups[e["group"]])}</span>')
+        if e.get("source"):
+            parts.append(f'<span class="src">{esc(e["source"])}</span>')
+        return "".join(parts)
+
+    if not rows:
+        return ""
+    # Cards as the board's (its look, not its press: nothing is folded in them).
+    items = "".join(
+        f'<article class="end-card end-{esc(e["result"])}" data-ended="{esc(e["result"])}">'
+        f'<p class="end-head"><span class="end-st">{ENDED[e["result"]]}</span>'
+        f'<time datetime="{as_date(e["date"]).isoformat()}">{esc(short_date(as_date(e["date"])))}</time></p>'
+        f'<h3>{esc(e["title"])}</h3>'
+        # The reason in a band of the mark's colour, named after the mark.
+        + (f'<div class="end-reason"><p class="end-label">{ENDED_REASON[e["result"]]}</p><p>{esc(e["reason"])}</p></div>'
+           if e.get("reason") else "")
+        + kept(e)
+        + (f'<p class="meta">{meta(e)}</p>' if meta(e) else "")
+        + "</article>"
+        for e in rows
+    )
+    return (f'<details class="ended"><summary>終わったタスク<span class="n">{len(rows)}</span></summary>'
+            f'<div class="end-cards">{items}</div></details>')
+
+
 def render(data: dict, serve: dict | None = None) -> str:
     """The page. With `serve` ({"version": the YAML's version}), the reorder
     page of --serve: the same page with the cards of RANKED_COLUMNS draggable."""
@@ -728,6 +793,7 @@ def render(data: dict, serve: dict | None = None) -> str:
         "{{SERVE_HEAD}}": (AFTER_CSS if any(t.get("after") for t in tasks) else "")
         + (EFFORT_CSS if any(t.get("effort") for t in tasks) else "") + serve_head,
         "{{SERVE_BODY}}": serve_body,
+        "{{ENDED}}": ended_list(data),
     }.items():
         page = page.replace(key, value)
     return page
@@ -810,6 +876,24 @@ button:focus-visible, .card:focus-visible { outline: 2px solid var(--accent); ou
 .when.late { color: var(--late); font-weight: 700; }
 .late-tag { margin-left: 6px; }
 .none { margin: 0; color: var(--muted); font-size: 13px; }
+.ended { margin-top: 28px; border-top: 1px solid var(--line, #ddd); padding-top: 14px; }
+.ended summary { cursor: pointer; font-weight: 700; font-size: 15px; }
+.ended summary .n { margin-left: 6px; color: var(--muted); font-weight: 400; }
+.end-cards { margin-top: 12px; display: grid; gap: 14px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+.end-card { display: grid; gap: 6px; align-content: start; background: var(--surface); border-radius: 8px; padding: 12px 14px; box-shadow: 0 1px 2px rgba(20, 30, 50, .12); }
+.end-card h3 { margin: 0; font-size: 14px; line-height: 1.55; font-weight: 700; }
+.end-card { --end: var(--muted); }
+.end-card.end-done { --end: #23845a; }
+.end-card.end-skipped { --end: #8a6d1d; }
+.end-head { margin: 0; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.end-card .meta { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.end-st { font-size: 12px; font-weight: 700; padding: 1px 8px; border-radius: 999px; color: var(--end); border: 1px solid var(--end); background: color-mix(in srgb, var(--end) 10%, transparent); }
+.end-reason { border-left: 3px solid var(--end); background: color-mix(in srgb, var(--end) 8%, transparent); border-radius: 0 6px 6px 0; padding: 6px 10px; font-size: 13px; line-height: 1.6; }
+.end-reason p { margin: 0; }
+.end-reason .end-label { color: var(--end); font-weight: 700; font-size: 12px; }
+.end-note { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.end-note .end-label { display: inline-block; margin-right: 6px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.end-card .src { display: block; }
 
 .card { display: grid; gap: 4px; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; cursor: pointer; }
 .st { display: inline-flex; align-items: center; gap: 5px; font-weight: 700; white-space: nowrap; }
@@ -984,6 +1068,7 @@ main, main > div { min-width: 0; }
     <div class="board" data-for="board">{{BOARD}}</div>
     <div data-for="roadmap" hidden>{{ROADMAP}}</div>
   </main>
+  {{ENDED}}
   {{SERVE_STATE}}
 </div>
 
