@@ -11,7 +11,7 @@ WORK=$(mktemp -d) || exit 2
 trap 'rm -rf "$WORK"' EXIT
 
 mkdir -p "$WORK/repo/scripts" "$WORK/home" "$WORK/bin" "$WORK/npm-cache" &&
-  cp "$HERE/publish.sh" "$WORK/repo/" &&
+  cp "$HERE/publish.sh" "$HERE/build.py" "$WORK/repo/" &&
   cp "$HERE/scripts/read-config.mjs" "$WORK/repo/scripts/" &&
   printf '{ "r2_buckets": [{ "bucket_name": "test-bucket-that-does-not-exist" }], "routes": [{ "pattern": "pages.example" }] }\n' \
     >"$WORK/repo/wrangler.jsonc" || exit 2
@@ -30,7 +30,7 @@ safe=(
   CLOUDFLARE_API_TOKEN=invalid CLOUDFLARE_ACCOUNT_ID=invalid
   npm_config_offline=true npm_config_registry=http://127.0.0.1:9/ npm_config_cache="$WORK/npm-cache"
 )
-export PATH="$WORK/bin:$PATH" FAKE_LOG="$WORK/npx.log"
+export PATH="$WORK/bin:$PATH" FAKE_LOG="$WORK/npx.log" PYTHONDONTWRITEBYTECODE=1
 publish() {
   : >"$FAKE_LOG" && [ "$(command -v npx)" = "$WORK/bin/npx" ] && out=$(env "${safe[@]}" "$WORK/repo/publish.sh" "$@" 2>&1)
 }
@@ -53,6 +53,14 @@ FAKE_FAIL=1 publish site "$WORK/site"; code=$?
 [ "$code" = 1 ]; check $? "アップロードに失敗すると終了コード1"
 [[ $out == *"Authentication error [code: 10000]"* && $out == *"アップロードできなかった: index.html"* ]]; check $? "失敗の理由が出る"
 [[ $out != *"$secret"* ]]; check $? "失敗したときの出力に秘密のパスが無い"
+
+# 前のプロジェクトのページを、次のプロジェクトとして公開しない
+if command -v python >/dev/null 2>&1; then py=python; else py=python3; fi
+cp "$HERE/example/tasks.yaml" "$WORK/a.yaml" && sed 's/^    status: todo$/    status: nope/' "$WORK/a.yaml" >"$WORK/b.yaml" || exit 2
+"$py" "$WORK/repo/build.py" "$WORK/a.yaml" --out "$WORK/out/index.html" >/dev/null; check $? "Aのページを作る"
+"$py" "$WORK/repo/build.py" "$WORK/b.yaml" --out "$WORK/out/index.html" >/dev/null 2>&1; [ $? = 1 ]; check $? "誤りのあるBのページは作れない"
+publish b "$WORK/out"; code=$?
+[ "$code" != 0 ] && [ ! -s "$FAKE_LOG" ]; check $? "続けてBを公開しても、Aのページをアップロードしない"
 
 echo "成功=$pass 失敗=$fail"
 [ "$fail" -eq 0 ]

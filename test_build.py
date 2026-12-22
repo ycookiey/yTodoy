@@ -91,6 +91,29 @@ class BuildTest(unittest.TestCase):
         self.assertGreater(total, 0)
         self.assertInside(*place)
 
+    # ---- a page that cannot be made
+
+    def test_failed_build_removes_the_page_of_the_build_before(self):
+        good = YAML.format(updated="2027-03-01", stone="2027-03-20", start="2027-03-02", end="2027-03-10")
+        for name, text, src in (
+            ("a mistake that build.py names", good.replace("status: todo", "status: nope"), "tasks.yaml"),
+            ("broken YAML", good + "  - {group: g", "tasks.yaml"),
+            ("no YAML", good, "nope.yaml"),
+            ("a milestone without a date", good.replace("date: 2027-03-20, ", ""), "tasks.yaml"),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.build(good).returncode, 0)
+                self.assertTrue(self.out.exists())
+                r = self.build(text, src)
+                self.assertEqual(r.returncode, 1)
+                self.assertFalse(self.out.exists(), "the old page is still there to be published")
+                self.assertIn(str(self.out), r.stderr)
+
+    def test_failed_build_keeps_the_yaml_given_as_the_output(self):
+        self.out = self.dir / "tasks.yaml"
+        self.assertEqual(self.build("tasks: []").returncode, 1)
+        self.assertTrue(self.out.exists())
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -1768,6 +1768,14 @@ def problem_page(problems: list[str], version: str) -> bytes:
     ).encode("utf-8")
 
 
+def drop_old_page(src: Path, out: Path) -> None:
+    """After a failed build: removes the page an earlier build left, which may
+    be another project's, so that publish.sh does not publish it as this one's."""
+    if out.is_file() and out.resolve() != src.resolve():
+        out.unlink()
+        print(f"ページを作れなかったため、前に書き出した{out}を消した", file=sys.stderr)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="タスクのYAMLから共有用のページを作る")
     parser.add_argument("src", help="タスクのYAML")
@@ -1778,14 +1786,20 @@ def main() -> int:
     args = parser.parse_args()
     if args.serve:
         return serve(Path(args.src), args.port)
-    data = yaml.safe_load(Path(args.src).read_text(encoding="utf-8"))
-    problems = check(data) + load_people(data, Path(args.src).resolve().parent)
+    src, out = Path(args.src), Path(args.out)
+    try:
+        data = yaml.safe_load(src.read_text(encoding="utf-8"))
+        problems = check(data) + load_people(data, src.resolve().parent)
+        page = "" if problems else render(data)
+    except Exception:
+        drop_old_page(src, out)
+        raise
     if problems:
         print("\n".join(problems), file=sys.stderr)
+        drop_old_page(src, out)
         return 1
-    out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(render(data), encoding="utf-8", newline="\n")
+    out.write_text(page, encoding="utf-8", newline="\n")
     print(f"{out}に書き出した({len(data['tasks'])}件のタスク)")
     return 0
 
