@@ -88,7 +88,8 @@ while IFS= read -r -d '' file; do
   key="$secret/$rel"
   if ! npx --yes wrangler@4 r2 object put "$bucket/$key" "$target" \
     --content-type "$(content_type "$rel")" --file "$(native_path "$file")" >"$log" 2>&1; then
-    cat "$log" >&2
+    # wranglerの出力にはキーが入る。出力を人に貼っても漏れないよう、秘密のパスを置き換える。
+    LC_ALL=C sed "s/$secret/<秘密のパス>/g" "$log" >&2
     echo "アップロードできなかった: $rel (それまでに${count}個のファイルをアップロードした)" >&2
     exit 1
   fi

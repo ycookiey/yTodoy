@@ -147,6 +147,8 @@ npm run dev
 
 Workerを変えたら、`npm run dev`を動かしたまま`scripts/check-local.sh`を実行する。検査用のプロジェクトを2つ一時フォルダに作ってアップロードし、応答を確かめる。失敗が1つでもあれば終了コード1で終わる。
 
+`python test_build.py`は`build.py`の検査、`scripts/test-publish.sh`は`publish.sh`の検査。どちらも一時フォルダだけを使い、`publish.sh`の検査は偽の`npx`で動かすので、Cloudflareには接続しない。
+
 ## ライセンス
 
 MIT
