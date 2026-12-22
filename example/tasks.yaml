@@ -1,8 +1,9 @@
 # yTodoyのタスクのYAMLの例(架空の勉強会の準備)。
 #   python build.py example/tasks.yaml --out out/index.html
 #
-# - updated: 一覧の時点の日付。ロードマップの左端になる
+# - updated: 一覧の時点の日付。ロードマップの左端になる(それより前に終わった作業や節目があれば、そこから)
 # - event: 締切やイベントの日時。ページの上の「〜まであとN日」の基準。ロードマップはこの日の2日後まで
+#   (それより後の作業や節目があれば、そこまで)
 # - 残りの日数とロードマップの「今日」の線は、ページを開いた日から数える
 # - page.heading: 見出し。page.brand: 見出しの上の小さな名前。page.until: 「〜まであとN日」の〜
 # - page.title: ブラウザのタブに出す題。無ければbrandとheadingを空白でつなぐ

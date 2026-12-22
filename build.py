@@ -122,8 +122,13 @@ def gantt(data: dict, ordered: list[dict], groups: dict[str, str]) -> str:
     updated = as_date(data["updated"])
     event = as_date(dt.datetime.fromisoformat(str(data["event"])))
     periods = periods_of(data)
-    # 当日の節目の日付が右端で切れないよう、軸を当日の2日後まで延ばす。
-    first, last = updated, event + dt.timedelta(days=3)
+    spans = [span_of(t, periods)[:2] for t in ordered]
+    stones = [as_date(s["date"]) for s in data.get("milestones", [])]
+    # 軸はupdatedから。それより前に終わった作業と、過ぎた節目があれば、見えるようにそこから始める。
+    first = min([updated, *stones, *(start for start, end in spans if end < updated)])
+    # 当日の節目の日付が右端で切れないよう、軸を当日(後の節目があればその日)の2日後まで延ばす。
+    last = max([max([event, *stones]) + dt.timedelta(days=3),
+                *(day + dt.timedelta(days=1) for day in [updated, *(end for _, end in spans)])])
     total = (last - first).days
 
     def pct(day: dt.date) -> float:
