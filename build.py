@@ -1275,7 +1275,7 @@ function boot() {
     const flip = () => (openRow === r ? closeNote(false) : openNote(r));
     r.addEventListener("click", e => { if (!e.target.closest(".copy, .jump")) flip(); });
     r.addEventListener("keydown", e => { if (e.target === r && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); flip(); } });
-    r.nextElementSibling.addEventListener("click", e => { if (e.target.closest(".jump")) closeNote(false); });
+    r.nextElementSibling.addEventListener("click", e => { if (openRow === r && e.target.closest(".jump")) closeNote(false); });
   });
   document.addEventListener("click", e => { if (openRow && !e.target.closest(".g-note, .g-row")) closeNote(false); });
   document.addEventListener("keydown", e => { if (e.key === "Escape" && openRow) closeNote(true); });
